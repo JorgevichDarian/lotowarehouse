@@ -52,5 +52,5 @@ cap=sum((b['filas']*b['cols']-len(b['off']))*b['apil']*b['prof'] for b in bloque
 print(len(bloques),'bloques', sum(b['filas']*b['cols']-len(b['off']) for b in bloques),'posiciones', cap,'cap', len(pos),'ocupadas', file=sys.stderr)
 sem=dict(version=1,croquis=dict(ancho=round(1417*S,3),alto=round(815*S,3)),
   trans=dict(lat=-38.889338,lng=-68.103735,ang=-17,esc=1),bloques={b['id']:b for b in bloques},pos=pos,dia='2026-11-27')
-open('/home/claude/jorgevichdarian/lotodeliver/lotowarehouse/semilla.js','w').write(
+open('docs/semilla.js','w').write(
  '/* Layout inicial del depósito CD Neuquén, armado desde la planilla "Layout" (hoja Actual - ABC y Apilabilidad).\n   Posiciones en metros sobre el croquis (1 px del croquis = %s m). Lo genera scripts/semilla-lotowarehouse.py. */\nwindow.DEP_SEMILLA = %s;\n'%(S,json.dumps(sem,ensure_ascii=False,separators=(',',':'))))
