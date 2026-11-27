@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LoToWarehouse · Depósito CD Neuquén</title>
+<link rel="icon" href="../icono.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow+Semi+Condensed:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="../vendor/leaflet/leaflet.css?v=1.13.0.9d1d81">
+<link rel="stylesheet" href="deposito.css?v=1.13.0.9d1d81">
+</head>
+<body>
+<header class="barra">
+  <div class="marca">
+    <img class="logo" src="../logo-lt.png" alt="Logística Total">
+    <div>
+      <span class="empresa">Logística Total SRL · Depósito CD Neuquén</span>
+      <h1>LoToWarehouse</h1>
+    </div>
+  </div>
+  <label class="dia">Día <input type="date" id="dia"></label>
+  <button type="button" id="b-sync" class="sync"><span class="luz"></span><span id="sync-txt">Solo en este navegador</span></button>
+</header>
+<nav class="tabs">
+  <a href="#mapa" data-v="mapa" class="act">Mapa</a>
+  <a href="#ocupacion" data-v="ocupacion">Ocupación</a>
+  <a href="#skus" data-v="skus">SKUs</a>
+  <div class="kpis" id="kpis"></div>
+</nav>
+
+<section id="v-mapa" class="vista-mapa">
+  <aside class="lado">
+    <div class="modos" role="group" aria-label="Modo">
+      <button type="button" data-m="pos" aria-pressed="true">Posiciones</button>
+      <button type="button" data-m="edit" aria-pressed="false">Editar layout</button>
+      <button type="button" data-m="alin" aria-pressed="false">Alinear croquis</button>
+    </div>
+    <div id="panel"></div>
+  </aside>
+  <div class="mapa-caja">
+    <div id="lienzo" role="region" aria-label="Mapa del depósito"></div>
+    <div class="capas">
+      <div class="seg" role="group" aria-label="Fondo">
+        <button type="button" data-b="rx">Rayos X</button><button type="button" data-b="sat">Satélite</button><button type="button" data-b="osm">Mapa</button>
+      </div>
+      <label class="chk"><input type="checkbox" id="c-croquis"> Croquis</label>
+      <input type="range" id="c-op" min="10" max="100" step="5" aria-label="Opacidad del croquis">
+      <div class="seg" role="group" aria-label="Color de las posiciones">
+        <button type="button" data-c="ocup">Ocupación</button><button type="button" data-c="sku">Por SKU</button>
+      </div>
+    </div>
+    <div class="ley" id="ley"></div>
+  </div>
+</section>
+
+<section id="v-ocupacion" class="vista" hidden></section>
+<section id="v-skus" class="vista" hidden></section>
+
+<div class="modal" id="modal" hidden>
+  <form class="caja" id="f-login">
+    <h2>Entrar para sincronizar</h2>
+    <p>Mismo usuario del Tablero de ruta / LoToDeliver. Con sesión, el layout y las posiciones se guardan en Firebase y los ven todos.</p>
+    <label>Usuario <input id="l-u" autocomplete="username" required></label>
+    <label>Contraseña <input id="l-c" type="password" autocomplete="current-password" required></label>
+    <p class="error" id="l-err"></p>
+    <div class="fila-btn"><button type="button" class="btn sec" id="l-cerrar">Cancelar</button><button class="btn prim">Entrar</button></div>
+  </form>
+</div>
+<div class="aviso" id="aviso" role="status" hidden></div>
+
+<script src="../vendor/leaflet/leaflet.js?v=1.13.0.9d1d81"></script>
+<script src="../firebase-config.js?v=1.13.0.9d1d81"></script>
+<script src="../lt-firebase.js?v=1.13.0.9d1d81"></script>
+<script src="semilla.js?v=1.13.0.9d1d81"></script>
+<script src="deposito.js?v=1.13.0.9d1d81"></script>
+</body>
+</html>
