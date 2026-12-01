@@ -14,6 +14,7 @@
   var fb = window.LTFirebase && LTFirebase.crear(window.LT_FIREBASE, { prefijo: 'ldDep' });
   var PALETA = ['#1F6FD1', '#2E9E44', '#8E44AD', '#F07F1D', '#0FA3B1', '#8D5524', '#D63384', '#7A8B12',
     '#3F3D99', '#C49000', '#2B7A78', '#B35C9E', '#5B8C2A', '#E05A2B', '#4A90A4', '#6B4E9B'];
+  var ABC = { A: '#2ECC71', B: '#F5D233', C: '#F58A1F' };
   var C = { vacia: '#7FD6FF', parc: '#F2B33D', llena: '#2ECC71', exc: '#FF5A5A', sel: '#FFFFFF', off: '#6B7079' };
   var M = 111320; // metros por grado de latitud
 
@@ -26,9 +27,15 @@
   function fdia(d) { var p = String(d).split('-'); return p[2] + '/' + p[1]; }
   function num(v, d) { v = parseFloat(String(v).replace(',', '.')); return isFinite(v) ? v : d; }
 
-  var cfg = Object.assign({ base: 'rx', color: 'ocup', croquis: true, op: 55, vista: null }, leer('ldDepCfg', {}));
+  var cfg = Object.assign({ base: 'rx', color: 'ocup', vista: null }, leer('ldDepCfg', {}));
   var layout = leer('ldDepLayout', null) || copia(SEM);
   delete layout.pos; delete layout.dia;
+  function sumarAbcSemilla() {
+    if (layout.abcV) return false;
+    Object.keys(layout.bloques).forEach(function (id) { var s = SEM.bloques[id]; if (s && s.abc && !layout.bloques[id].abc) layout.bloques[id].abc = copia(s.abc); });
+    layout.abcV = 1; return true;
+  }
+  var abcNuevo = sumarAbcSemilla();
   var skus = leer('ldDepSkus', {}); // { cod: { d: descripción } }
   var resumenes = leer('ldDepResumen', {}); // { día: { pal, cap, pos, posOc, skus } }
   var DIA = hoy();
@@ -85,15 +92,18 @@
   }
   function apilDe(b, k) { var p = pos[k]; return p && p.ap ? p.ap : b.apil; }
   function capDe(b, k) { return apilDe(b, k) * (b.prof || 1); }
+  function abcDe(k) { var p = k.split('|'), b = layout.bloques[p[0]]; return b && b.abc ? b.abc[p[1]] || '' : ''; }
   function palDe(k) { var p = pos[k]; return p && p.it ? p.it.reduce(function (s, i) { return s + (+i.p || 0); }, 0) : 0; }
   function calcular() {
-    var r = { cap: 0, pal: 0, posT: 0, posOc: 0, grupos: {}, bloques: {}, skus: {}, nSkus: 0 };
+    var r = { cap: 0, pal: 0, posT: 0, posOc: 0, grupos: {}, bloques: {}, abc: {}, skus: {}, nSkus: 0 };
     Object.keys(layout.bloques).forEach(function (id) {
       var b = layout.bloques[id], g = r.grupos[b.grupo] || (r.grupos[b.grupo] = { cap: 0, pal: 0, pos: 0, oc: 0 }), bb = r.bloques[id] = { cap: 0, pal: 0, pos: 0, oc: 0 };
       celdas(b).forEach(function (x) {
         var cap = capDe(b, x.k), pal = palDe(x.k);
         r.cap += cap; r.pal += pal; r.posT++; g.cap += cap; g.pal += pal; g.pos++; bb.cap += cap; bb.pal += pal; bb.pos++;
-        if (pal > 0) { r.posOc++; g.oc++; bb.oc++; }
+        var cat = (b.abc && b.abc[x.f + '-' + x.c]) || 'Sin categoría', ca = r.abc[cat] || (r.abc[cat] = { cap: 0, pal: 0, pos: 0, oc: 0 });
+        ca.cap += cap; ca.pal += pal; ca.pos++;
+        if (pal > 0) { r.posOc++; g.oc++; bb.oc++; ca.oc++; }
         (pos[x.k] && pos[x.k].it || []).forEach(function (i) {
           if (!i.s) return;
           var s = r.skus[i.s] || (r.skus[i.s] = { pal: 0, pos: [] });
@@ -117,11 +127,6 @@
   var esri = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 19, maxZoom: 23, attribution: 'Imagen &copy; Esri, Maxar' });
   var osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxNativeZoom: 19, maxZoom: 23, attribution: '&copy; colaboradores de OpenStreetMap' });
   var capaCeldas = L.layerGroup().addTo(mapa), capaEtq = L.layerGroup().addTo(mapa), capaManijas = L.layerGroup().addTo(mapa);
-  mapa.createPane('croquis').classList.add('croquis-pane', 'leaflet-zoom-hide');
-  mapa.getPane('croquis').style.zIndex = 350;
-  var img = document.createElement('img');
-  img.src = 'croquis.png'; img.alt = '';
-  mapa.getPane('croquis').appendChild(img);
 
   function ponerBase() {
     [esri, osm].forEach(function (l) { if (mapa.hasLayer(l)) mapa.removeLayer(l); });
@@ -130,17 +135,7 @@
     marcar('.capas [data-b]', 'b', cfg.base);
     dibujarLeyenda();
   }
-  function ubicarCroquis() {
-    img.style.display = cfg.croquis ? '' : 'none';
-    img.style.opacity = cfg.op / 100;
-    if (!cfg.croquis || !img.naturalWidth) return;
-    var W = layout.croquis.ancho, H = layout.croquis.alto;
-    var p0 = mapa.latLngToLayerPoint(aLL(0, 0)), p1 = mapa.latLngToLayerPoint(aLL(W, 0)), p2 = mapa.latLngToLayerPoint(aLL(0, H));
-    var iw = img.naturalWidth, ih = img.naturalHeight;
-    img.style.transform = 'matrix(' + [(p1.x - p0.x) / iw, (p1.y - p0.y) / iw, (p2.x - p0.x) / ih, (p2.y - p0.y) / ih, p0.x, p0.y].join(',') + ')';
-  }
-  img.onload = ubicarCroquis;
-  mapa.on('zoomend viewreset', function () { ubicarCroquis(); dibujarEtiquetas(); });
+  mapa.on('zoomend viewreset', dibujarEtiquetas);
   mapa.on('moveend', dibujarEtiquetas);
 
   var poligonos = {};
@@ -148,7 +143,9 @@
     var off = b.off && b.off[k.split('|')[1]];
     if (off) return { color: C.off, weight: 1, dashArray: '3 3', fillOpacity: 0.05, fillColor: C.off, opacity: 0.8 };
     var pal = palDe(k), cap = capDe(b, k), p = pos[k], col, fo;
-    if (cfg.color === 'sku' && p && p.it && p.it.length && p.it[0].s) { col = colorSku(p.it[0].s); fo = 0.75; }
+    var cat = abcDe(k);
+    if (cfg.color === 'abc') { col = cat ? ABC[cat] : C.vacia; fo = cat ? (pal ? 0.78 : 0.3) : (pal ? 0.35 : 0.06); }
+    else if (cfg.color === 'sku' && p && p.it && p.it.length && p.it[0].s) { col = colorSku(p.it[0].s); fo = 0.75; }
     else if (!pal) { col = C.vacia; fo = 0.08; }
     else { col = pal > cap ? C.exc : pal >= cap ? C.llena : C.parc; fo = 0.6; }
     var marcada = busca && p && p.it && p.it.some(function (i) { return i.s === busca; });
@@ -171,7 +168,7 @@
         pg.addTo(capaCeldas); poligonos[k] = pg;
       }
     });
-    ubicarCroquis(); dibujarEtiquetas(); dibujarManijas(); dibujarKpis();
+    dibujarEtiquetas(); dibujarManijas(); dibujarKpis();
   }
   function restilar() {
     Object.keys(poligonos).forEach(function (k) { poligonos[k].setStyle(estilo(layout.bloques[k.split('|')[0]], k)); });
@@ -197,14 +194,16 @@
     });
   }
   function dibujarLeyenda() {
-    var h = cfg.color === 'sku'
+    var h = cfg.color === 'abc'
+      ? ['A', 'B', 'C'].map(function (k) { return '<span><i style="border-color:' + ABC[k] + ';background:' + ABC[k] + '"></i>Posición ' + k + '</span>'; }).join('') + '<span><i style="border-color:' + C.vacia + '"></i>Sin categoría</span><span class="sub" style="color:#A9AEB6">Relleno fuerte = con pallets</span>'
+      : cfg.color === 'sku'
       ? '<span><i style="border-color:#1F6FD1;background:#1F6FD1"></i>Color = SKU principal de la posición</span><span><i style="border-color:' + C.vacia + '"></i>Vacía</span>'
       : '<span><i style="border-color:' + C.vacia + '"></i>Vacía</span><span><i style="border-color:' + C.parc + ';background:' + C.parc + '"></i>Con lugar</span><span><i style="border-color:' + C.llena + ';background:' + C.llena + '"></i>Completa</span><span><i style="border-color:' + C.exc + ';background:' + C.exc + '"></i>Más pallets que capacidad</span>';
     if (modo === 'edit') h += '<span><i style="border-color:' + C.off + ';border-style:dashed"></i>No es posición</span>';
     document.getElementById('ley').innerHTML = h;
   }
 
-  // ---------- manijas (alinear croquis y mover bloques) ----------
+  // ---------- manijas (alinear grillas y mover bloques) ----------
   function manija(ll, cls, alArrastrar, alSoltar) {
     var m = L.marker(ll, { draggable: true, icon: L.divIcon({ className: '', html: '<div class="manija ' + cls + '"></div>', iconSize: [22, 22], iconAnchor: [11, 11] }), zIndexOffset: 1000 });
     var pend = false;
@@ -214,7 +213,6 @@
   }
   function moverTodo() {
     Object.keys(poligonos).forEach(function (k) { var p = k.split('|'), fc = p[1].split('-'); poligonos[k].setLatLngs(celdaPoly(layout.bloques[p[0]], +fc[0], +fc[1])); });
-    ubicarCroquis();
   }
   function dibujarManijas() {
     capaManijas.clearLayers();
@@ -266,6 +264,9 @@
         '<div class="grid2"><label class="campo">Apilabilidad<select id="p-ap"><option value="">Del bloque (' + b.apil + ')</option>' +
         [1, 2, 3, 4, 5].map(function (n) { return '<option' + (p.ap === n ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></label>' +
         '<label class="campo">Pallets por frente<input value="' + (b.prof || 1) + '" disabled title="Se cambia en Editar layout"></label></div>' +
+        '<div class="campo">Categoría de la posición<div class="seg cat" role="group" aria-label="Categoría">' +
+        ['A', 'B', 'C', ''].map(function (k) { return '<button type="button" data-cat="' + k + '" aria-pressed="' + (abcDe(sel) === k) + '"' + (k ? ' style="--c:' + ABC[k] + '"' : '') + '>' + (k || 'Sin') + '</button>'; }).join('') +
+        '</div><div class="fila-btn"><button type="button" class="btn sec chico" data-catcopia="fila">Categoría a toda la fila</button><button type="button" class="btn sec chico" data-catcopia="col">Categoría a toda la columna</button></div></div>' +
         '<div class="cap"><div class="medidor"><i class="' + (pal > cap ? 'exc' : pal < cap ? 'parc' : '') + '" style="width:' + Math.min(100, pct(pal, cap)) + '%"></i></div><b>' + pal + ' / ' + cap + ' pallets</b></div>' +
         '<div class="items" id="p-items">' + it.map(function (i, n) {
           return '<div class="item" data-n="' + n + '"><input class="inp" list="dl-skus" placeholder="SKU" value="' + esc(i.s) + '" data-f="s" aria-label="SKU">' +
@@ -275,7 +276,7 @@
         }).join('') + '</div>' +
         '<div class="fila-btn"><button type="button" class="btn sec chico" id="p-mas">+ Otro SKU (posición mixta)</button>' +
         '<button type="button" class="btn sec chico" id="p-lleno">Completar a ' + cap + '</button></div>' +
-        '<div class="fila-btn"><button type="button" class="btn sec chico" id="p-fila">Copiar a toda la fila</button>' +
+        '<div class="fila-btn"><button type="button" class="btn sec chico" id="p-fila">Copiar a toda la fila</button><button type="button" class="btn sec chico" id="p-col">Copiar a toda la columna</button>' +
         '<button type="button" class="btn malo chico" id="p-vaciar">Vaciar</button></div>' +
         '<p class="nota">Cada cambio se guarda solo. Al poner un SKU nuevo se completa la capacidad; corregí los pallets si no está llena.</p></div>';
     } else {
@@ -316,11 +317,26 @@
       var resto = capDe(bl, sel) - palDe(sel); p.it[p.it.length - 1].p = Math.max(0, (+p.it[p.it.length - 1].p || 0) + resto); cambio();
     };
     document.getElementById('p-vaciar').onclick = function () { var ap = pos[sel] && pos[sel].ap; pos[sel] = ap ? { it: [], ap: ap } : { it: [] }; cambio(); };
-    document.getElementById('p-fila').onclick = function () {
-      var p = pos[sel] || { it: [] }, f = sel.split('|')[1].split('-')[0], n = 0;
-      celdas(bl).forEach(function (x) { if (String(x.f) === f && x.k !== sel) { pos[x.k] = copia(p); n++; } });
-      cambio(); aviso('Copiado a ' + n + ' posiciones de la fila.');
+    var mismas = function (dim) {
+      var fc = sel.split('|')[1].split('-');
+      return celdas(bl).filter(function (x) { return x.k !== sel && (dim === 'fila' ? String(x.f) === fc[0] : String(x.c) === fc[1]); });
     };
+    var copiarA = function (dim) {
+      var p = pos[sel] || { it: [] }, xs = mismas(dim);
+      xs.forEach(function (x) { pos[x.k] = copia(p); pendientes[x.k] = 1; });
+      cambio(); aviso('Copiado a ' + xs.length + ' posiciones de la ' + (dim === 'fila' ? 'fila' : 'columna') + '.');
+    };
+    document.getElementById('p-fila').onclick = function () { copiarA('fila'); };
+    document.getElementById('p-col').onclick = function () { copiarA('col'); };
+    var ponerCat = function (keys, v) {
+      bl.abc = bl.abc || {};
+      keys.forEach(function (k) { var fc = k.split('|')[1]; if (v) bl.abc[fc] = v; else delete bl.abc[fc]; });
+      guardarLayout(); restilar(); panelPos();
+    };
+    $panel.querySelectorAll('[data-cat]').forEach(function (bt) { bt.onclick = function () { ponerCat([sel], bt.dataset.cat); }; });
+    $panel.querySelectorAll('[data-catcopia]').forEach(function (bt) {
+      bt.onclick = function () { var xs = mismas(bt.dataset.catcopia); ponerCat(xs.map(function (x) { return x.k; }), abcDe(sel)); aviso('Categoría ' + (abcDe(sel) || 'quitada') + ' en ' + xs.length + ' posiciones más.'); };
+    });
   }
   function asegurar(k) { var p = pos[k] || (pos[k] = { it: [] }); if (!p.it) p.it = []; return p; }
   var tGuardar = null, pendientes = {};
@@ -430,14 +446,14 @@
       document.getElementById('a-ll').textContent = t.lat.toFixed(6) + ', ' + t.lng.toFixed(6);
       return;
     }
-    $panel.innerHTML = '<div class="tarj"><h2>Alinear croquis</h2><p>Mové el punto naranja (centro) hasta que el croquis caiga sobre el galpón. Con el punto blanco girás y cambiás la escala. Para el ajuste fino usá los botones.</p>' +
+    $panel.innerHTML = '<div class="tarj"><h2>Alinear grillas</h2><p>Mové el punto naranja (centro) hasta que las grillas caigan sobre el galpón. Con el punto blanco girás y cambiás la escala. Para el ajuste fino usá los botones.</p>' +
       '<p class="sub">Centro: <span id="a-ll">' + t.lat.toFixed(6) + ', ' + t.lng.toFixed(6) + '</span></p>' +
       '<div class="grid2"><label class="campo">Giro (°)<input id="a-ang" value="' + t.ang + '"></label><label class="campo">Escala<input id="a-esc" value="' + t.esc + '"></label></div>' +
       '<div class="grid3">' +
       [['↑ 0,5 m', 'n'], ['↓ 0,5 m', 's'], ['↺ 0,5°', 'ccw'], ['← 0,5 m', 'o'], ['→ 0,5 m', 'e'], ['↻ 0,5°', 'cw'], ['− 1 %', 'menos'], ['+ 1 %', 'mas']].map(function (x) {
         return '<button type="button" class="btn sec chico" data-a="' + x[1] + '" style="margin-bottom:6px">' + x[0] + '</button>';
       }).join('') + '</div>' +
-      '<p class="nota">El croquis mide ' + layout.croquis.ancho.toFixed(1) + ' × ' + layout.croquis.alto.toFixed(1) + ' m a escala 1 (frente de cancha = 1,2 m). Si con escala 1 no coincide con el galpón, la medida real es esa × la escala.</p></div>';
+      '<p class="nota">El conjunto mide ' + layout.croquis.ancho.toFixed(1) + ' × ' + layout.croquis.alto.toFixed(1) + ' m a escala 1 (frente de cancha = 1,2 m). Si con escala 1 no coincide con el galpón, la medida real es esa × la escala.</p></div>';
     document.getElementById('a-ang').onchange = function (e) { t.ang = num(e.target.value, t.ang); moverTodo(); dibujarManijas(); guardarLayout(); };
     document.getElementById('a-esc').onchange = function (e) { t.esc = Math.max(0.2, num(e.target.value, t.esc)); moverTodo(); dibujarManijas(); guardarLayout(); };
     $panel.querySelectorAll('[data-a]').forEach(function (bt) {
@@ -487,6 +503,8 @@
       '<div class="cifra"><b>' + pct(r.posOc, r.posT).toLocaleString('es-AR') + '%</b><span>posiciones de piso usadas (' + r.posOc + ' de ' + r.posT + ')</span></div>' +
       '<div class="cifra"><b>' + r.nSkus + '</b><span>SKUs distintos</span></div></div>' +
       '<div class="caja-b"><h2>Ocupación por día</h2><div class="fig" id="hist"></div><p class="nota">Cada día queda guardado al cargar o cambiar posiciones.</p></div>' +
+      '<div class="caja-b"><h2>Por categoría de posición</h2><div class="barras">' +
+      ['A', 'B', 'C', 'Sin categoría'].filter(function (k) { return r.abc[k]; }).map(function (k) { return filaB(k.length === 1 ? 'Posiciones ' + k + ' (' + r.abc[k].pos + ')' : k + ' (' + r.abc[k].pos + ')', r.abc[k]); }).join('') + '</div></div>' +
       '<div class="cols2"><div class="caja-b"><h2>Por cancha / zona</h2><div class="barras">' +
       Object.keys(r.grupos).sort().map(function (g) { return filaB(g, r.grupos[g]); }).join('') + '</div></div>' +
       '<div class="caja-b"><h2>Por bloque</h2><div class="barras">' +
@@ -519,12 +537,12 @@
   }
   window.addEventListener('resize', function () { if (vista === 'ocupacion') grafHist(); });
   function descargarCsv() {
-    var filas = [['Día', 'Cancha/grupo', 'Bloque', 'Fila', 'Posición', 'Apilabilidad', 'Pallets por frente', 'Capacidad', 'SKU', 'Descripción', 'Pallets']];
+    var filas = [['Día', 'Cancha/grupo', 'Bloque', 'Fila', 'Posición', 'Categoría', 'Apilabilidad', 'Pallets por frente', 'Capacidad', 'SKU', 'Descripción', 'Pallets']];
     Object.keys(layout.bloques).forEach(function (id) {
       var b = layout.bloques[id];
       celdas(b).forEach(function (x) {
         var it = pos[x.k] && pos[x.k].it && pos[x.k].it.length ? pos[x.k].it : [{ s: '', p: 0 }];
-        it.forEach(function (i) { filas.push([DIA, b.grupo, b.nombre, x.f + 1, x.c + 1, apilDe(b, x.k), b.prof || 1, capDe(b, x.k), i.s, i.s && skus[i.s] ? skus[i.s].d : '', +i.p || 0]); });
+        it.forEach(function (i) { filas.push([DIA, b.grupo, b.nombre, x.f + 1, x.c + 1, abcDe(x.k), apilDe(b, x.k), b.prof || 1, capDe(b, x.k), i.s, i.s && skus[i.s] ? skus[i.s].d : '', +i.p || 0]); });
       });
     });
     var csv = '﻿' + filas.map(function (f) { return f.map(function (v) { v = String(v); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(';'); }).join('\n');
@@ -610,7 +628,7 @@
     var falla = function (e) { estadoSync('err', e.message || 'Error de Firebase'); };
     escuchas.push(fb.escuchar('deposito/layout', function (v) {
       if (!v || !v.bloques) { subir('put', 'deposito/layout', layoutParaFb()); return; }
-      if ((v.t || 0) > (layout.t || 0) || !layout.t) { layout = v; Object.keys(layout.bloques).forEach(function (id) { layout.bloques[id].off = layout.bloques[id].off || {}; }); guardar('ldDepLayout', layout); dibujar(); panel(); }
+      if ((v.t || 0) > (layout.t || 0) || !layout.t) { layout = v; if (sumarAbcSemilla()) guardarLayout(); Object.keys(layout.bloques).forEach(function (id) { layout.bloques[id].off = layout.bloques[id].off || {}; }); guardar('ldDepLayout', layout); dibujar(); panel(); }
       estadoSync('ok', 'Sincronizado · ' + fb.sesion().usuario);
     }, falla));
     escuchas.push(fb.escuchar('deposito/dias/' + DIA, function (v) {
@@ -686,20 +704,17 @@
   window.addEventListener('hashchange', function () { irVista(location.hash.slice(1)); });
   function marcar(sel2, attr, val) { document.querySelectorAll(sel2).forEach(function (b) { b.setAttribute('aria-pressed', b.dataset[attr] === val ? 'true' : 'false'); }); }
   document.querySelectorAll('.modos [data-m]').forEach(function (b) {
-    b.onclick = function () { modo = b.dataset.m; marcar('.modos [data-m]', 'm', modo); if (modo !== 'edit') selB = null; if (modo === 'alin') { sel = null; cfg.croquis = true; document.getElementById('c-croquis').checked = true; guardar('ldDepCfg', cfg); } dibujar(); panel(); dibujarLeyenda(); };
+    b.onclick = function () { modo = b.dataset.m; marcar('.modos [data-m]', 'm', modo); if (modo !== 'edit') selB = null; if (modo === 'alin') sel = null; dibujar(); panel(); dibujarLeyenda(); };
   });
   document.querySelectorAll('.capas [data-b]').forEach(function (b) { b.onclick = function () { cfg.base = b.dataset.b; guardar('ldDepCfg', cfg); ponerBase(); }; });
   document.querySelectorAll('.capas [data-c]').forEach(function (b) { b.onclick = function () { cfg.color = b.dataset.c; guardar('ldDepCfg', cfg); marcar('.capas [data-c]', 'c', cfg.color); restilar(); dibujarLeyenda(); }; });
-  var chk = document.getElementById('c-croquis'), op = document.getElementById('c-op');
-  chk.checked = cfg.croquis; op.value = cfg.op;
-  chk.onchange = function () { cfg.croquis = chk.checked; guardar('ldDepCfg', cfg); ubicarCroquis(); };
-  op.oninput = function () { cfg.op = +op.value; guardar('ldDepCfg', cfg); ubicarCroquis(); };
 
   var tAviso = null;
   function aviso(t) { var a = document.getElementById('aviso'); a.textContent = t; a.hidden = false; clearTimeout(tAviso); tAviso = setTimeout(function () { a.hidden = true; }, 3500); }
 
   // ---------- arranque ----------
   ponerBase(); marcar('.capas [data-c]', 'c', cfg.color);
+  if (abcNuevo) guardarLayout();
   abrirDia(DIA);
   var b0 = L.latLngBounds(celdaPoly(layout.bloques[Object.keys(layout.bloques)[0]], 0, 0));
   Object.keys(layout.bloques).forEach(function (id) { var b = layout.bloques[id]; b0.extend(aLL(b.x, b.y)); b0.extend(aLL(b.x + b.cols * b.cw, b.y + b.filas * b.ch)); });

@@ -1,5 +1,7 @@
 import csv,json,sys
-txt=open('/mnt/user-data/uploads/2f0c80ef-Layaut').read()
+import sys as _s
+# Uso: python3 scripts/semilla-lotowarehouse.py planilla-layout.csv croquis.png
+txt=open(_s.argv[1]).read()
 lines=txt.split('## Sheet name: ')[1].split('\n')[1:]
 def fila(r):
     row=next(csv.reader([lines[r-1]]))
@@ -48,6 +50,26 @@ for id,nom,x,y,w,h,c,f,ap in PP:
     n=int(nom.split()[0]); extra=c*f-n
     for i in range(extra): off['%d-%d'%(f-1,c-1-i)]=1
     bloques.append(dict(id=id,nombre='Zona '+nom,grupo='Pallets en piso',tipo='piso',x=round(x*S,2),y=round(y*S,2),filas=f,cols=c,cw=round(w/c*S,3),ch=round(h/f*S,3),apil=ap,prof=1,off=off))
+# Categoría ABC de cada posición: se toma del color de la celda en el croquis (verde A, amarillo B, rojo C).
+from PIL import Image
+_im=Image.open(_s.argv[2]).convert('RGB')
+_PAL={'A':(146,208,80),'B':(255,217,101),'C':(255,124,128)}
+def _cat(p):
+    for k,v in _PAL.items():
+        if sum(abs(a-b) for a,b in zip(p,v))<40: return k
+from collections import Counter as _C
+for b in bloques:
+    m={}
+    for f in range(b['filas']):
+        for c in range(b['cols']):
+            if b['off'].get('%d-%d'%(f,c)): continue
+            x=(b['x']+(c+.5)*b['cw'])/S; y=(b['y']+(f+.5)*b['ch'])/S; v=_C()
+            for i in range(-4,5):
+                for j in range(-4,5):
+                    k=_cat(_im.getpixel((int(x+i*b['cw']/S*.35/4),int(y+j*b['ch']/S*.35/4))))
+                    if k: v[k]+=1
+            if v and v.most_common(1)[0][1]>=6: m['%d-%d'%(f,c)]=v.most_common(1)[0][0]
+    if m: b['abc']=m
 cap=sum((b['filas']*b['cols']-len(b['off']))*b['apil']*b['prof'] for b in bloques)
 print(len(bloques),'bloques', sum(b['filas']*b['cols']-len(b['off']) for b in bloques),'posiciones', cap,'cap', len(pos),'ocupadas', file=sys.stderr)
 sem=dict(version=1,croquis=dict(ancho=round(1417*S,3),alto=round(815*S,3)),
