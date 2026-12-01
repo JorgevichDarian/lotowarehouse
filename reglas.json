@@ -22,7 +22,9 @@
         "gps": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" } },
         "trazas": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" } },
         "optimo": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" } },
-        "noconcretadas": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" } }
+        "noconcretadas": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" } },
+        "comodatos": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" } },
+        "ncmanual": { ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'" }
       }
     },
 
@@ -45,6 +47,14 @@
       "$cod": { ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'" }
     },
 
+    "descuentos": {
+      ".read": "auth != null && root.child('usuarios').child(auth.uid).exists()",
+      ".indexOn": ["dia", "estado"],
+      "$id": {
+        ".write": "auth != null && (root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador' || (!data.exists() && newData.child('estado').val() === 'pendiente' && newData.child('uid').val() === auth.uid))"
+      }
+    },
+
     "deposito": {
       ".read": "auth != null && (root.child('deposito').child('usuarios').child(auth.uid).child('activo').val() === true || root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador')",
       "usuarios": {
@@ -53,14 +63,6 @@
       "layout": { ".write": "auth != null && ((root.child('deposito').child('usuarios').child(auth.uid).child('activo').val() === true && (root.child('deposito').child('usuarios').child(auth.uid).child('rol').val() === 'supervisor' || root.child('deposito').child('usuarios').child(auth.uid).child('rol').val() === 'lider' || root.child('deposito').child('usuarios').child(auth.uid).child('rol').val() === 'analista')) || root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador')" },
       "skus": { ".write": "auth != null && ((root.child('deposito').child('usuarios').child(auth.uid).child('activo').val() === true && (root.child('deposito').child('usuarios').child(auth.uid).child('rol').val() === 'supervisor' || root.child('deposito').child('usuarios').child(auth.uid).child('rol').val() === 'lider' || root.child('deposito').child('usuarios').child(auth.uid).child('rol').val() === 'analista')) || root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador')" },
       "$otro": { ".write": "auth != null && (root.child('deposito').child('usuarios').child(auth.uid).child('activo').val() === true || root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador')" }
-    },
-
-    "descuentos": {
-      ".read": "auth != null && root.child('usuarios').child(auth.uid).exists()",
-      ".indexOn": ["dia", "estado"],
-      "$id": {
-        ".write": "auth != null && (root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador' || (!data.exists() && newData.child('estado').val() === 'pendiente' && newData.child('uid').val() === auth.uid))"
-      }
     }
   }
 }
