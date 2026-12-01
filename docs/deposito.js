@@ -27,7 +27,8 @@
   function fdia(d) { var p = String(d).split('-'); return p[2] + '/' + p[1]; }
   function num(v, d) { v = parseFloat(String(v).replace(',', '.')); return isFinite(v) ? v : d; }
 
-  var cfg = Object.assign({ base: 'rx', color: 'ocup', vista: null }, leer('ldDepCfg', {}));
+  var cfg = Object.assign({ base: 'gris', color: 'ocup', vista: null }, leer('ldDepCfg', {}));
+  if (cfg.base === 'rx') cfg.base = 'gris'; // la vista Rayos X se reemplazó por Gris
   var layout = leer('ldDepLayout', null) || copia(SEM);
   delete layout.pos; delete layout.dia;
   function sumarAbcSemilla() {
@@ -131,7 +132,10 @@
   function ponerBase() {
     [esri, osm].forEach(function (l) { if (mapa.hasLayer(l)) mapa.removeLayer(l); });
     (cfg.base === 'osm' ? osm : esri).addTo(mapa);
-    document.querySelector('.mapa-caja').classList.toggle('rx', cfg.base === 'rx');
+    var caja = document.querySelector('.mapa-caja'), claro = cfg.base === 'claro' || cfg.base === 'osm';
+    caja.classList.toggle('gris', cfg.base === 'gris'); caja.classList.toggle('claro', cfg.base === 'claro'); caja.classList.toggle('fondo-claro', claro);
+    C.vacia = claro ? '#2F6690' : '#8EC5E8';
+    if (Object.keys(poligonos).length) restilar();
     marcar('.capas [data-b]', 'b', cfg.base);
     dibujarLeyenda();
   }

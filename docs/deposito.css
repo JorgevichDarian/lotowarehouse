@@ -55,15 +55,21 @@ nav.tabs>a.act{color:#fff;background:var(--noche3);box-shadow:inset 0 -3px 0 var
 .ley i{width:14px;height:11px;border-radius:2px;border:1.5px solid;flex:none}
 
 /* rayos X: la imagen satelital en negativo, gris azulado, con bordes duros */
-.rx .leaflet-tile-pane{filter:grayscale(1) invert(1) brightness(.78) contrast(1.55) sepia(.55) hue-rotate(165deg) saturate(1.6)}
-.rx #lienzo,#lienzo.rx{background:#05080c}
+/* Gris: la foto satelital en grises, oscurecida y sin invertir; las paredes y techos se leen sin encandilar.
+   Claro: la misma foto en grises lavados, para trabajar de día o con pantalla clara. */
+.gris .leaflet-tile-pane{filter:grayscale(1) brightness(.58) contrast(1.18)}
+.gris #lienzo{background:#1B1E22}
+.claro .leaflet-tile-pane{filter:grayscale(1) brightness(1.22) contrast(.78)}
+.claro #lienzo{background:#E9EBEE}
 .leaflet-container{font:inherit}
 .manija{width:22px;height:22px;border-radius:50%;background:var(--naranja);border:3px solid #fff;box-shadow:0 0 0 2px rgba(0,0,0,.4);cursor:grab}
 .manija.rot{background:#fff;border-color:var(--naranja)}
 .manija.blq{border-radius:4px;width:18px;height:18px}
 .etq{background:none;border:0;box-shadow:none;color:#fff;font:700 11px/1 var(--cond);text-shadow:0 0 3px #000,0 0 2px #000;white-space:nowrap;padding:0;pointer-events:none}
 .etq::before{display:none}
-.etq-blq{font-size:13px;color:var(--cian)}
+.etq-blq{font-size:13px;color:#A9D8F5}
+.fondo-claro .etq{color:#1F2328;text-shadow:0 0 3px #fff,0 0 2px #fff,0 0 1px #fff}
+.fondo-claro .etq-blq{color:#1F4E79}
 
 /* ---------- panel lateral ---------- */
 .tarj{border:1px solid var(--linea);border-radius:10px;padding:12px}
