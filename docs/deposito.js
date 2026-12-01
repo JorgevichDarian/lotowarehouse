@@ -644,17 +644,35 @@
     estadoSync('ocupada', 'Guardando…');
     fb.encolar(op, ruta, v).then(function (n) { estadoSync(n ? 'ocupada' : 'ok', n ? n + ' cambios sin enviar' : quienSoy()); });
   }
+  var tLayoutVivo = null, tPausa = null, pausado = false;
+  // Si la pestaña queda en segundo plano más de 30 s, suelta la conexión en vivo y la retoma al volver.
+  document.addEventListener('visibilitychange', function () {
+    if (!fb || !fb.sesion()) return;
+    clearTimeout(tPausa);
+    if (document.hidden) tPausa = setTimeout(function () { escuchas.forEach(function (e) { e.cerrar(); }); escuchas = []; pausado = true; estadoSync('ocupada', 'En pausa (pestaña en segundo plano)'); }, 30000);
+    else if (pausado) { pausado = false; conectar(); }
+  });
   function conectar() {
     escuchas.forEach(function (e) { e.cerrar(); }); escuchas = [];
     if (!fb || !fb.sesion()) { estadoSync('', fb ? 'Solo en este navegador · Entrar' : 'Solo en este navegador'); return; }
     estadoSync('ocupada', 'Conectando…');
     if (!yo) { cargarYo().then(function (ok) { if (ok) conectar(); }); return; }
     var falla = function (e) { estadoSync('err', e.message || 'Error de Firebase'); };
-    escuchas.push(fb.escuchar('deposito/layout', function (v) {
-      if (!v || !v.bloques) { subir('put', 'deposito/layout', layoutParaFb()); return; }
-      if ((v.t || 0) > (layout.t || 0) || !layout.t) { layout = v; if (sumarAbcSemilla()) guardarLayout(); Object.keys(layout.bloques).forEach(function (id) { layout.bloques[id].off = layout.bloques[id].off || {}; }); guardar('ldDepLayout', layout); dibujar(); panel(); }
-      estadoSync('ok', quienSoy());
-    }, falla));
+    // Chrome deja abrir solo 6 conexiones a Firebase entre todas las pestañas, y cada escucha en vivo
+    // ocupa una. Por eso se escucha en vivo solo el día; el layout se consulta al entrar y cada minuto.
+    var traerLayout = function () {
+      return fb.get('deposito/layout').then(function (v) {
+        if (!v || !v.bloques) { subir('put', 'deposito/layout', layoutParaFb()); return; }
+        if ((v.t || 0) > (layout.t || 0) || !layout.t) { layout = v; if (sumarAbcSemilla()) guardarLayout(); Object.keys(layout.bloques).forEach(function (id) { layout.bloques[id].off = layout.bloques[id].off || {}; }); guardar('ldDepLayout', layout); dibujar(); panel(); }
+        estadoSync('ok', quienSoy());
+      }).catch(falla);
+    };
+    traerLayout();
+    clearInterval(tLayoutVivo);
+    tLayoutVivo = setInterval(function () {
+      if (document.hidden || !fb.sesion()) return;
+      fb.get('deposito/layout/t').then(function (t) { if ((t || 0) > (layout.t || 0)) traerLayout(); }).catch(function () {});
+    }, 60000);
     escuchas.push(fb.escuchar('deposito/dias/' + DIA, function (v) {
       if (v && v.pos) {
         pos = {}; Object.keys(v.pos).forEach(function (k) { pos[k.replace('~', '|')] = v.pos[k]; });
@@ -760,11 +778,23 @@
   function vistaUsuarios() {
     var el = document.getElementById('v-usuarios');
     el.innerHTML = '<div><p class="sub">Cargando usuarios…</p></div>';
-    Promise.all([fb.get('deposito/usuarios'), fb.get('deposito/movimientos', '&orderBy="$key"&limitToLast=7').catch(function () { return null; })]).then(function (r) {
-      usuarios = r[0] || {}; ultMov = {};
-      Object.keys(r[1] || {}).sort().forEach(function (d) { Object.keys(r[1][d] || {}).forEach(function (id) { var m = r[1][d][id]; if (m && m.u && (!ultMov[m.u] || m.t > ultMov[m.u])) ultMov[m.u] = m.t; }); });
+    var leerU = function (intento) {
+      return fb.get('deposito/usuarios').catch(function (e) { if (intento < 1) return leerU(intento + 1); throw e; });
+    };
+    leerU(0).then(function (u) {
+      usuarios = u || {}; ultMov = {};
       pintarUsuarios();
-    }, function (e) { el.innerHTML = '<div><div class="caja-b"><h2>No se pudieron leer los usuarios</h2><p class="nota">' + esc(e.message) + '</p></div></div>'; });
+      // El último movimiento de cada uno llega después, sin frenar la lista.
+      fb.get('deposito/movimientos', '&orderBy="$key"&limitToLast=7').then(function (m) {
+        Object.keys(m || {}).sort().forEach(function (d) { Object.keys(m[d] || {}).forEach(function (id) { var x = m[d][id]; if (x && x.u && (!ultMov[x.u] || x.t > ultMov[x.u])) ultMov[x.u] = x.t; }); });
+        if (vista === 'usuarios') pintarUsuarios();
+      }).catch(function () {});
+    }, function (e) {
+      el.innerHTML = '<div><div class="caja-b"><h2>No se pudieron leer los usuarios</h2><p class="nota">' + esc(e.message) + '</p>' +
+        (/a tiempo/.test(e.message) ? '<p class="nota">Suele pasar cuando hay muchas pestañas abiertas del Tablero de ruta, LoToDeliver o LoToWarehouse: Chrome deja solo 6 conexiones a Firebase entre todas. Cerrá las que no uses y probá de nuevo.</p>' : '') +
+        '<button type="button" class="btn prim chico" id="u-reint">Probar de nuevo</button></div></div>';
+      document.getElementById('u-reint').onclick = vistaUsuarios;
+    });
   }
   function pintarUsuarios() {
     var el = document.getElementById('v-usuarios');

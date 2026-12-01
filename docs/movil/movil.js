@@ -196,11 +196,28 @@
     todas().forEach(function (x) { if (x.b.tipo === 'cancha') { var it = itemsDe(x.k); if (it.length && it[0].s) { asig[x.k] = it[0].s; upd[aFb(x.k)] = it[0].s; } } });
     if (Object.keys(upd).length) fb.encolar('patch', 'deposito/asig', upd);
   }
+  var tSondeo = null, tPausa = null, pausado = false;
+  function traerMovs() { fb.get('deposito/movimientos/' + HOY).then(function (v) { movs = Object.assign(v || {}, movsLocales()); if (pantalla === 'inicio') render(); }).catch(function () {}); }
+  function movsLocales() { var r = {}; Object.keys(movs).forEach(function (id) { if (Date.now() - movs[id].t < 60000) r[id] = movs[id]; }); return r; }
+  document.addEventListener('visibilitychange', function () {
+    if (!fb || !fb.sesion() || !listo) return;
+    clearTimeout(tPausa);
+    if (document.hidden) tPausa = setTimeout(function () { escuchas.forEach(function (e) { e.cerrar(); }); escuchas = []; pausado = true; }, 30000);
+    else if (pausado) { pausado = false; escuchar(); }
+  });
   function escuchar() {
+    escuchas.forEach(function (e) { e.cerrar(); }); escuchas = [];
     var falla = function (e) { estado.err = e.message; pintarEstado(); };
     escuchas.push(fb.escuchar('deposito/dias/' + HOY + '/pos', function (v) { pos = posDesdeFb(v); guardarLocal(); refrescar(); }, falla));
-    escuchas.push(fb.escuchar('deposito/movimientos/' + HOY, function (v) { movs = v || {}; if (pantalla === 'inicio') render(); }, falla));
-    escuchas.push(fb.escuchar('deposito/layout', function (v) { if (v && v.bloques) { layout = v; guardar('ldDepLayout', layout); refrescar(); } }, falla));
+    // Una sola escucha en vivo (las posiciones): Chrome deja 6 conexiones a Firebase entre todas las
+    // pestañas. Los movimientos y el layout se consultan cada tanto.
+    traerMovs();
+    clearInterval(tSondeo);
+    tSondeo = setInterval(function () {
+      if (document.hidden || !fb.sesion()) return;
+      if (pantalla === 'inicio') traerMovs();
+      fb.get('deposito/layout/t').then(function (t) { if ((t || 0) > (layout.t || 0)) fb.get('deposito/layout').then(function (v) { if (v && v.bloques) { layout = v; guardar('ldDepLayout', layout); refrescar(); } }); }).catch(function () {});
+    }, 30000);
     fb.get('deposito/conteos').then(function (v) { if (v) { conteos = posDesdeFb(v); guardarLocal(); } }).catch(function () {});
   }
   var estado = { err: null };
