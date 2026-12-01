@@ -153,6 +153,20 @@
     }).catch(function () {});
     if (!fb || !fb.sesion()) { listo = true; render(); return; }
     escuchas.forEach(function (e) { e.cerrar(); }); escuchas = [];
+    // Solo entran los usuarios dados de alta en el depósito (o un modulador de LoToDeliver).
+    var s = fb.sesion();
+    Promise.all([fb.get('deposito/usuarios/' + s.uid).catch(function () { return null; }), fb.get('usuarios/' + s.uid).catch(function () { return null; })]).then(function (r) {
+      var dep = r[0], lt = r[1];
+      if (dep && dep.activo !== false) { yo = dep; return cargarDeposito(); }
+      if (!dep && lt && lt.rol === 'modulador') { yo = { nombre: lt.nombre || s.usuario, rol: 'supervisor' }; return cargarDeposito(); }
+      fb.salir(); listo = false; render();
+      var err = document.getElementById('l-err');
+      if (err) err.textContent = dep ? 'Tu usuario está desactivado en el depósito.' : 'Tu usuario no tiene acceso al depósito. Pedile a un supervisor que te dé de alta.';
+    });
+  }
+  var yo = null;
+  var NOMBRE_ROL = { supervisor: 'Supervisor', lider: 'Líder', analista: 'Analista', operario: 'Operario' };
+  function cargarDeposito() {
     Promise.all([fb.get('deposito/layout'), fb.get('deposito/dias/' + HOY), fb.get('deposito/asig'), fb.get('deposito/skus', '&shallow=true')]).then(function (r) {
       if (r[0] && r[0].bloques) { layout = r[0]; guardar('ldDepLayout', layout); }
       var arranque = r[1] && r[1].pos ? Promise.resolve(null) : arrastrarDia();
@@ -194,7 +208,7 @@
   function pintarEstado() {
     var el = document.getElementById('estado'); if (!el) return;
     var n = fb ? fb.pendientes() : 0;
-    el.innerHTML = n ? '<span class="luz no"></span>' + n + ' sin enviar' : estado.err ? '<span class="luz no"></span>Sin conexión' : '<span class="luz"></span>' + esc(usuario());
+    el.innerHTML = n ? '<span class="luz no"></span>' + n + ' sin enviar' : estado.err ? '<span class="luz no"></span>Sin conexión' : '<span class="luz"></span>' + esc(yo && yo.nombre ? yo.nombre.split(' ')[0] : usuario()) + (yo && NOMBRE_ROL[yo.rol] ? '<br>' + NOMBRE_ROL[yo.rol] : '');
   }
   if (fb) { fb.alCambiarCola = pintarEstado; fb.alVencer = function () { aviso('La sesión venció. Volvé a entrar.', 'err'); render(); }; }
   // Refresca la pantalla actual sin perder lo que se está escribiendo.
@@ -334,7 +348,7 @@
         return '<li><span class="tipo ' + m.tipo + '">' + (nom[m.tipo] || m.tipo) + '</span><span>' + txt + '</span><span class="hora">' + hora(m.t) + '<br>' + esc(m.u) + '</span></li>';
       }).join('') + '</ul>' : '<p class="sub">Todavía no hay movimientos hoy.</p>') + '</div>' +
       '<button class="btn sec" id="salir">Salir (' + esc(usuario()) + ')</button></div>';
-    document.getElementById('salir').onclick = function () { escuchas.forEach(function (e) { e.cerrar(); }); fb.salir(); render(); };
+    document.getElementById('salir').onclick = function () { escuchas.forEach(function (e) { e.cerrar(); }); fb.salir(); yo = null; render(); };
   }
 
   // ----- Ver depósito -----

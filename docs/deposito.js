@@ -44,6 +44,15 @@
   var desde = null; // día del que se arrastraron los datos
   var modo = 'pos', sel = null, selB = null, busca = '';
   var escuchas = [];
+  // Roles del depósito. Sin sesión (modo local) se puede todo en este navegador.
+  var ROLES = {
+    supervisor: { nombre: 'Supervisor', d: 'Todo: posiciones, layout, categorías, SKUs y gestión de usuarios.', editar: 1, layout: 1, abc: 1, skus: 1, usuarios: 1 },
+    lider: { nombre: 'Líder', d: 'Posiciones, layout, alineación, categorías y lista de SKUs.', editar: 1, layout: 1, abc: 1, skus: 1 },
+    analista: { nombre: 'Analista', d: 'Posiciones, categorías A/B/C, lista de SKUs y reportes. No cambia el layout.', editar: 1, abc: 1, skus: 1 },
+    operario: { nombre: 'Operario', d: 'Opera desde la app del celular (ingresos, rotación, abastecimiento, conteos). En la web solo mira.' }
+  };
+  var yo = null; // { uid, usuario, nombre, rol }
+  function puede(x) { if (!fb || !fb.sesion()) return true; return !!(yo && ROLES[yo.rol] && ROLES[yo.rol][x]); }
 
   function claveDia(d) { return 'ldDepDia:' + d; }
   function diasLocales() {
@@ -259,6 +268,16 @@
   function panel() { if (modo === 'pos') panelPos(); else if (modo === 'edit') panelEdit(); else panelAlin(); }
 
   function panelPos() {
+    panelPosArmar();
+    if (sel && poligonos[sel] && !puede('editar')) {
+      var t = $panel.querySelector('.tarj');
+      t.querySelectorAll('input, select, button').forEach(function (x) { x.disabled = true; });
+      t.insertAdjacentHTML('beforeend', '<p class="nota">Solo lectura: tu rol (' + esc(ROLES[yo.rol].nombre) + ') no modifica posiciones desde la web.</p>');
+    } else if (sel && poligonos[sel] && !puede('abc')) {
+      $panel.querySelectorAll('[data-cat],[data-catcopia]').forEach(function (x) { x.disabled = true; });
+    }
+  }
+  function panelPosArmar() {
     var h = '';
     if (desde) h += '<p class="nota"><span class="chip nar">Arrastrado del ' + esc(fdia(desde)) + '</span> El ' + esc(fdia(DIA)) + ' arrancó con las posiciones de ese día. Lo que cambies queda solo en este día.</p>';
     if (sel && poligonos[sel]) {
@@ -560,7 +579,7 @@
     el.innerHTML = '<div><div class="caja-b"><h2>Lista de SKUs (Chess)</h2>' +
       '<p class="nota">Viene cargada la lista del maestro de artículos de Chess del 27/11/2026 (con bultos por pallet). Para actualizarla, exportá los artículos desde Chess (Inventarios → Gestión → Artículos → Exportar) y subí el archivo (Excel o CSV). Se toman la columna de código y la de descripción. ' +
       (fb && fb.sesion() ? 'La lista se guarda en Firebase para todos.' : 'Sin sesión la lista queda solo en este navegador.') + '</p>' +
-      '<div class="herr"><label class="btn prim chico">Subir exportación de Chess<input type="file" id="s-arch" accept=".xlsx,.xls,.csv,.txt" hidden></label>' +
+      '<div class="herr">' + (puede('skus') ? '<label class="btn prim chico">Subir exportación de Chess<input type="file" id="s-arch" accept=".xlsx,.xls,.csv,.txt" hidden></label>' : '') +
       '<input class="inp" id="s-busca" placeholder="Buscar código o descripción"><span class="sub">' + ks.length + ' artículos (' + ks.filter(function (k) { return !skus[k].a; }).length + ' activos)</span></div>' +
       '<div class="tabla-caja"><table><thead><tr><th>Código</th><th>Descripción</th><th class="n">Bultos por pallet</th><th>Estado</th></tr></thead><tbody id="s-tabla"></tbody></table></div></div></div>';
     var pintar = function (q) {
@@ -572,7 +591,7 @@
     };
     pintar('');
     document.getElementById('s-busca').oninput = function (e) { pintar(e.target.value); };
-    document.getElementById('s-arch').onchange = function (e) { var f = e.target.files[0]; if (f) importarSkus(f); };
+    var arch = document.getElementById('s-arch'); if (arch) arch.onchange = function (e) { var f = e.target.files[0]; if (f) importarSkus(f); };
   }
   function importarSkus(f) {
     var hecho = function (filas) {
@@ -623,17 +642,18 @@
   function subir(op, ruta, v) {
     if (!fb || !fb.sesion()) return;
     estadoSync('ocupada', 'Guardando…');
-    fb.encolar(op, ruta, v).then(function (n) { estadoSync(n ? 'ocupada' : 'ok', n ? n + ' cambios sin enviar' : 'Sincronizado · ' + fb.sesion().usuario); });
+    fb.encolar(op, ruta, v).then(function (n) { estadoSync(n ? 'ocupada' : 'ok', n ? n + ' cambios sin enviar' : quienSoy()); });
   }
   function conectar() {
     escuchas.forEach(function (e) { e.cerrar(); }); escuchas = [];
     if (!fb || !fb.sesion()) { estadoSync('', fb ? 'Solo en este navegador · Entrar' : 'Solo en este navegador'); return; }
     estadoSync('ocupada', 'Conectando…');
+    if (!yo) { cargarYo().then(function (ok) { if (ok) conectar(); }); return; }
     var falla = function (e) { estadoSync('err', e.message || 'Error de Firebase'); };
     escuchas.push(fb.escuchar('deposito/layout', function (v) {
       if (!v || !v.bloques) { subir('put', 'deposito/layout', layoutParaFb()); return; }
       if ((v.t || 0) > (layout.t || 0) || !layout.t) { layout = v; if (sumarAbcSemilla()) guardarLayout(); Object.keys(layout.bloques).forEach(function (id) { layout.bloques[id].off = layout.bloques[id].off || {}; }); guardar('ldDepLayout', layout); dibujar(); panel(); }
-      estadoSync('ok', 'Sincronizado · ' + fb.sesion().usuario);
+      estadoSync('ok', quienSoy());
     }, falla));
     escuchas.push(fb.escuchar('deposito/dias/' + DIA, function (v) {
       if (v && v.pos) {
@@ -648,6 +668,31 @@
     fb.get('deposito/skus').then(function (v) { if (v && Object.keys(v).length) { skus = v; guardar('ldDepSkus', skus); if (vista === 'skus') vistaSkus(); panel(); } else if (Object.keys(skus).length) subir('put', 'deposito/skus', skus); }).catch(function () {});
     fb.get('deposito/resumen').then(function (v) { if (v) { Object.assign(resumenes, v); guardar('ldDepResumen', resumenes); if (vista === 'ocupacion') vistaOcupacion(); } }).catch(function () {});
   }
+  // Busca el rol del usuario en deposito/usuarios. Un modulador de LoToDeliver que todavía no está
+  // dado de alta en el depósito entra como supervisor (así se arranca la gestión de usuarios).
+  function quienSoy() { return 'Sincronizado · ' + (yo ? yo.nombre + ' (' + ROLES[yo.rol].nombre + ')' : fb.sesion().usuario); }
+  function cargarYo() {
+    var s = fb.sesion();
+    return Promise.all([fb.get('deposito/usuarios/' + s.uid).catch(function () { return null; }), fb.get('usuarios/' + s.uid).catch(function () { return null; })]).then(function (r) {
+      var dep = r[0], lt = r[1];
+      if (dep && dep.activo !== false && ROLES[dep.rol]) { yo = { uid: s.uid, usuario: s.usuario, nombre: dep.nombre || s.usuario, rol: dep.rol }; }
+      else if (!dep && lt && lt.rol === 'modulador') {
+        yo = { uid: s.uid, usuario: s.usuario, nombre: lt.nombre || s.usuario, rol: 'supervisor' };
+        fb.put('deposito/usuarios/' + s.uid, { nombre: yo.nombre, usuario: s.usuario, rol: 'supervisor', activo: true, alta: fb.AHORA }).catch(function () {});
+      } else {
+        aviso(dep && dep.activo === false ? 'Tu usuario está desactivado en el depósito.' : 'Tu usuario no tiene acceso al depósito. Pedile a un supervisor que te dé de alta.');
+        fb.salir(); yo = null; estadoSync('', 'Solo en este navegador · Entrar'); aplicarPermisos(); return false;
+      }
+      aplicarPermisos(); return true;
+    }, function (e) { estadoSync('err', e.message); return false; });
+  }
+  function aplicarPermisos() {
+    document.querySelectorAll('.modos [data-m=edit], .modos [data-m=alin]').forEach(function (b) { b.hidden = !puede('layout'); });
+    if (!puede('layout') && modo !== 'pos') { modo = 'pos'; marcar('.modos [data-m]', 'm', 'pos'); dibujar(); }
+    document.querySelector('nav.tabs [data-v=usuarios]').hidden = !(fb && fb.sesion() && puede('usuarios'));
+    if (vista === 'usuarios' && !puede('usuarios')) irVista('mapa'); else panel();
+    if (vista === 'skus') vistaSkus();
+  }
   function ultimoDiaFb(d) {
     // Si el día no tiene datos en ningún lado, toma el último día anterior de Firebase.
     if (!fb || !fb.sesion()) return Promise.resolve(null);
@@ -660,7 +705,7 @@
   $sync.onclick = function () {
     if (!fb) return aviso('Falta la configuración de Firebase.');
     if (fb.sesion()) {
-      confirmar(document.getElementById('panel'), 'Cerrar la sesión de ' + fb.sesion().usuario + '? Los datos quedan en este navegador.', function () { fb.salir(); conectar(); });
+      confirmar(document.getElementById('panel'), 'Cerrar la sesión de ' + fb.sesion().usuario + '? Los datos quedan en este navegador.', function () { fb.salir(); yo = null; conectar(); aplicarPermisos(); });
       return;
     }
     document.getElementById('modal').hidden = false; document.getElementById('l-u').focus();
@@ -670,7 +715,7 @@
     e.preventDefault();
     var err = document.getElementById('l-err'); err.textContent = '';
     fb.entrar(document.getElementById('l-u').value, document.getElementById('l-c').value).then(function () {
-      document.getElementById('modal').hidden = true; document.getElementById('l-c').value = ''; abrirDia(DIA);
+      document.getElementById('modal').hidden = true; document.getElementById('l-c').value = ''; yo = null; abrirDia(DIA);
     }, function (x) { err.textContent = x.message; });
   };
   if (fb) fb.alVencer = function () { aviso('La sesión venció. Volvé a entrar para sincronizar.'); conectar(); };
@@ -695,15 +740,95 @@
   // ---------- vistas y controles ----------
   var vista = 'mapa';
   function irVista(v) {
-    if (['mapa', 'ocupacion', 'skus'].indexOf(v) < 0) v = 'mapa';
+    if (['mapa', 'ocupacion', 'skus', 'usuarios'].indexOf(v) < 0 || (v === 'usuarios' && !(fb && fb.sesion() && puede('usuarios')))) v = 'mapa';
     vista = v;
     document.querySelectorAll('nav.tabs a').forEach(function (a) { a.classList.toggle('act', a.dataset.v === v); });
     document.getElementById('v-mapa').hidden = v !== 'mapa';
     document.getElementById('v-ocupacion').hidden = v !== 'ocupacion';
     document.getElementById('v-skus').hidden = v !== 'skus';
+    document.getElementById('v-usuarios').hidden = v !== 'usuarios';
     if (v === 'mapa') { mapa.invalidateSize(); panel(); restilar(); }
     if (v === 'ocupacion') vistaOcupacion();
     if (v === 'skus') vistaSkus();
+    if (v === 'usuarios') vistaUsuarios();
+  }
+
+  // ---------- vista Usuarios (solo supervisor) ----------
+  // Los usuarios son cuentas de Firebase (mismo sistema que LoToDeliver); el rol del depósito vive en
+  // deposito/usuarios/{uid}. Desactivar corta el acceso al depósito sin borrar la cuenta.
+  var usuarios = {}, ultMov = {};
+  function vistaUsuarios() {
+    var el = document.getElementById('v-usuarios');
+    el.innerHTML = '<div><p class="sub">Cargando usuarios…</p></div>';
+    Promise.all([fb.get('deposito/usuarios'), fb.get('deposito/movimientos', '&orderBy="$key"&limitToLast=7').catch(function () { return null; })]).then(function (r) {
+      usuarios = r[0] || {}; ultMov = {};
+      Object.keys(r[1] || {}).sort().forEach(function (d) { Object.keys(r[1][d] || {}).forEach(function (id) { var m = r[1][d][id]; if (m && m.u && (!ultMov[m.u] || m.t > ultMov[m.u])) ultMov[m.u] = m.t; }); });
+      pintarUsuarios();
+    }, function (e) { el.innerHTML = '<div><div class="caja-b"><h2>No se pudieron leer los usuarios</h2><p class="nota">' + esc(e.message) + '</p></div></div>'; });
+  }
+  function pintarUsuarios() {
+    var el = document.getElementById('v-usuarios');
+    var lista = Object.keys(usuarios).map(function (uid) { return Object.assign({ uid: uid }, usuarios[uid]); })
+      .sort(function (a, b) { return (a.activo === false) - (b.activo === false) || Object.keys(ROLES).indexOf(a.rol) - Object.keys(ROLES).indexOf(b.rol) || String(a.nombre).localeCompare(b.nombre); });
+    var cuenta = {}; lista.forEach(function (u) { if (u.activo !== false) cuenta[u.rol] = (cuenta[u.rol] || 0) + 1; });
+    el.innerHTML = '<div>' +
+      '<div class="cifras">' + Object.keys(ROLES).map(function (r) { return '<div class="cifra"><b>' + (cuenta[r] || 0) + '</b><span>' + (cuenta[r] === 1 ? ROLES[r].nombre : { supervisor: 'Supervisores', lider: 'Líderes', analista: 'Analistas', operario: 'Operarios' }[r]) + ' activos'.slice(0, cuenta[r] === 1 ? 0 : 8) + '</span></div>'; }).join('') + '</div>' +
+      '<div class="cols2"><div class="caja-b"><h2>Usuarios del depósito</h2><div class="tabla-caja"><table class="stack"><thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Último movimiento</th><th>Estado</th></tr></thead><tbody>' +
+      (lista.length ? lista.map(function (u) {
+        var esYo = yo && u.uid === yo.uid;
+        return '<tr' + (u.activo === false ? ' style="opacity:.55"' : '') + '><td><b>' + esc(u.nombre) + '</b>' + (esYo ? ' <span class="chip">vos</span>' : '') + '</td><td>' + esc(u.usuario) + '</td>' +
+          '<td><select class="inp" data-rol="' + esc(u.uid) + '"' + (esYo ? ' disabled title="No podés cambiar tu propio rol"' : '') + '>' + Object.keys(ROLES).map(function (r) { return '<option value="' + r + '"' + (u.rol === r ? ' selected' : '') + '>' + ROLES[r].nombre + '</option>'; }).join('') + '</select></td>' +
+          '<td>' + (ultMov[u.usuario] ? new Date(ultMov[u.usuario]).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '<span class="sub">—</span>') + '</td>' +
+          '<td>' + (esYo ? 'Activo' : '<button type="button" class="btn ' + (u.activo === false ? 'sec' : 'malo') + ' chico" data-act="' + esc(u.uid) + '">' + (u.activo === false ? 'Reactivar' : 'Desactivar') + '</button>') + '</td></tr>';
+      }).join('') : '<tr><td colspan="5" class="sub">Todavía no hay usuarios.</td></tr>') + '</tbody></table></div>' +
+      '<p class="nota">Desactivar corta el acceso al depósito (web y celular) sin borrar la cuenta. Los movimientos que hizo quedan registrados.</p></div>' +
+      '<div><form class="caja-b" id="u-form"><h2>Nuevo usuario</h2>' +
+      '<label class="campo">Nombre y apellido<input id="u-nombre" required></label>' +
+      '<div class="grid2"><label class="campo">Usuario<input id="u-usuario" required autocapitalize="none" autocomplete="off" placeholder="ej. jperez"></label>' +
+      '<label class="campo">Contraseña inicial<input id="u-clave" required minlength="6" autocomplete="new-password" placeholder="6 caracteres o más"></label></div>' +
+      '<label class="campo">Rol<select id="u-rol">' + Object.keys(ROLES).map(function (r) { return '<option value="' + r + '"' + (r === 'operario' ? ' selected' : '') + '>' + ROLES[r].nombre + '</option>'; }).join('') + '</select></label>' +
+      '<p class="nota" id="u-desc">' + esc(ROLES.operario.d) + '</p><p class="error" id="u-err" style="color:var(--rojo);font-weight:600"></p>' +
+      '<button class="btn prim">Crear usuario</button>' +
+      '<p class="nota">Si el usuario ya existe en LoToDeliver (por ejemplo un chofer), poné su contraseña actual y queda habilitado en el depósito con su misma cuenta.</p></form>' +
+      '<div class="caja-b"><h2>Qué puede hacer cada rol</h2><table><thead><tr><th>Rol</th><th>Puede</th></tr></thead><tbody>' +
+      Object.keys(ROLES).map(function (r) { return '<tr><td><b>' + ROLES[r].nombre + '</b></td><td>' + esc(ROLES[r].d) + '</td></tr>'; }).join('') +
+      '</tbody></table><p class="nota">Todos los roles usan la app del celular. Las contraseñas no se pueden ver ni cambiar desde acá: para una nueva, desactivá el usuario y creá otro.</p></div></div></div></div>';
+    el.querySelectorAll('[data-rol]').forEach(function (s2) {
+      s2.onchange = function () {
+        var uid = s2.dataset.rol, antes = usuarios[uid].rol;
+        fb.patch('deposito/usuarios/' + uid, { rol: s2.value }).then(function () { usuarios[uid].rol = s2.value; aviso(usuarios[uid].nombre + ' ahora es ' + ROLES[s2.value].nombre + '.'); pintarUsuarios(); },
+          function (e) { s2.value = antes; aviso('No se pudo cambiar el rol: ' + e.message); });
+      };
+    });
+    el.querySelectorAll('[data-act]').forEach(function (b) {
+      b.onclick = function () {
+        var uid = b.dataset.act, u = usuarios[uid], nuevo = u.activo === false;
+        var hacer = function () {
+          b.disabled = true;
+          fb.patch('deposito/usuarios/' + uid, { activo: nuevo }).then(function () { u.activo = nuevo; aviso(u.nombre + (nuevo ? ' reactivado.' : ' desactivado.')); pintarUsuarios(); }, function (e) { b.disabled = false; aviso('No se pudo: ' + e.message); });
+        };
+        if (nuevo) hacer(); else confirmar(b.closest('td'), '¿Desactivar a ' + u.nombre + '? Deja de poder entrar al depósito.', hacer);
+      };
+    });
+    document.getElementById('u-rol').onchange = function (e) { document.getElementById('u-desc').textContent = ROLES[e.target.value].d; };
+    document.getElementById('u-form').onsubmit = function (e) {
+      e.preventDefault();
+      var nombre = document.getElementById('u-nombre').value.trim(), usuario = document.getElementById('u-usuario').value.trim().toLowerCase(),
+        clave = document.getElementById('u-clave').value, rol = document.getElementById('u-rol').value, err = document.getElementById('u-err');
+      err.textContent = '';
+      if (!/^[a-z0-9._-]{3,}$/.test(usuario)) { err.textContent = 'El usuario va en minúsculas, sin espacios ni @ (al menos 3 letras).'; return; }
+      var btn = e.target.querySelector('button.prim'); btn.disabled = true; btn.textContent = 'Creando…';
+      fb.crearCuenta(usuario, clave).catch(function (x) {
+        if (x.codigo === 'EMAIL_EXISTS' || /existe/.test(x.message)) return fb.uidDe(usuario, clave).catch(function () { throw new Error('Ese usuario ya existe y la contraseña no coincide. Poné su contraseña actual.'); });
+        throw x;
+      }).then(function (c) {
+        var dato = { nombre: nombre, usuario: LTFirebase.usuarioDe(c.mail), rol: rol, activo: true, alta: fb.AHORA, altaPor: yo ? yo.usuario : '' };
+        return fb.put('deposito/usuarios/' + c.uid, dato).then(function () { usuarios[c.uid] = Object.assign({}, dato, { alta: Date.now() }); });
+      }).then(function () {
+        aviso('Usuario ' + usuario + ' creado como ' + ROLES[rol].nombre + '. Entra con esa contraseña en la web o en el celular.');
+        pintarUsuarios();
+      }, function (x) { err.textContent = x.message; btn.disabled = false; btn.textContent = 'Crear usuario'; });
+    };
   }
   window.addEventListener('hashchange', function () { irVista(location.hash.slice(1)); });
   function marcar(sel2, attr, val) { document.querySelectorAll(sel2).forEach(function (b) { b.setAttribute('aria-pressed', b.dataset[attr] === val ? 'true' : 'false'); }); }
@@ -727,4 +852,5 @@
     if (j && Object.keys(j).length > Object.keys(skus).length) { skus = j; guardar('ldDepSkus', skus); panel(); }
   }).catch(function () {});
   irVista(location.hash.slice(1) || 'mapa');
+  aplicarPermisos();
 })();

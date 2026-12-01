@@ -153,3 +153,4 @@ td.n,th.n{text-align:right;white-space:nowrap}
 .capas .seg button{flex:none;padding-inline:10px}
 .ley .sub{display:block}
 a.sync{text-decoration:none}
+#v-usuarios select.inp{min-width:136px;padding:6px 8px;font-size:15px}
