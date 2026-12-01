@@ -276,7 +276,7 @@
           return '<div class="item" data-n="' + n + '"><input class="inp" list="dl-skus" placeholder="SKU" value="' + esc(i.s) + '" data-f="s" aria-label="SKU">' +
             '<input class="inp" type="number" min="0" step="1" value="' + (+i.p || 0) + '" data-f="p" aria-label="Pallets">' +
             '<button type="button" class="x" data-quitar="' + n + '" aria-label="Quitar">×</button>' +
-            '<small>' + esc(descSku(i.s)) + '</small></div>';
+            '<small>' + esc(descSku(i.s)) + (i.v ? ' · vence ' + esc(fdia(i.v)) + '/' + esc(String(i.v).slice(2, 4)) : '') + (i.l ? ' · lote ' + esc(i.l) : '') + '</small></div>';
         }).join('') + '</div>' +
         '<div class="fila-btn"><button type="button" class="btn sec chico" id="p-mas">+ Otro SKU (posición mixta)</button>' +
         '<button type="button" class="btn sec chico" id="p-lleno">Completar a ' + cap + '</button></div>' +
@@ -359,7 +359,7 @@
   }
   function limpiar(p) {
     if (!p) return null;
-    var it = (p.it || []).filter(function (i) { return i.s || +i.p; }).map(function (i) { return { s: i.s || '', p: +i.p || 0 }; });
+    var it = (p.it || []).filter(function (i) { return i.s || +i.p; }).map(function (i) { var o = { s: i.s || '', p: +i.p || 0 }; if (i.v) o.v = i.v; if (i.l) o.l = i.l; return o; });
     if (!it.length && !p.ap) return null;
     var o = { it: it }; if (p.ap) o.ap = p.ap; return o;
   }
@@ -541,12 +541,12 @@
   }
   window.addEventListener('resize', function () { if (vista === 'ocupacion') grafHist(); });
   function descargarCsv() {
-    var filas = [['Día', 'Cancha/grupo', 'Bloque', 'Fila', 'Posición', 'Categoría', 'Apilabilidad', 'Pallets por frente', 'Capacidad', 'SKU', 'Descripción', 'Pallets']];
+    var filas = [['Día', 'Cancha/grupo', 'Bloque', 'Fila', 'Posición', 'Categoría', 'Apilabilidad', 'Pallets por frente', 'Capacidad', 'SKU', 'Descripción', 'Pallets', 'Vencimiento', 'Lote']];
     Object.keys(layout.bloques).forEach(function (id) {
       var b = layout.bloques[id];
       celdas(b).forEach(function (x) {
         var it = pos[x.k] && pos[x.k].it && pos[x.k].it.length ? pos[x.k].it : [{ s: '', p: 0 }];
-        it.forEach(function (i) { filas.push([DIA, b.grupo, b.nombre, x.f + 1, x.c + 1, abcDe(x.k), apilDe(b, x.k), b.prof || 1, capDe(b, x.k), i.s, i.s && skus[i.s] ? skus[i.s].d : '', +i.p || 0]); });
+        it.forEach(function (i) { filas.push([DIA, b.grupo, b.nombre, x.f + 1, x.c + 1, abcDe(x.k), apilDe(b, x.k), b.prof || 1, capDe(b, x.k), i.s, i.s && skus[i.s] ? skus[i.s].d : '', +i.p || 0, i.v || '', i.l || '']); });
       });
     });
     var csv = '﻿' + filas.map(function (f) { return f.map(function (v) { v = String(v); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(';'); }).join('\n');

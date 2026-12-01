@@ -1,0 +1,705 @@
+/* LoToWarehouse · app del celular para el depósito CD Neuquén.
+   Secciones: ver depósito, buscar SKU, ingresos, rotación (mover pallets, rotación por vencimiento,
+   inventario rotativo) y abastecimiento de canchas (de pallets en piso a los frentes de las canchas).
+   Trabaja sobre los mismos datos que la web de escritorio (Firebase del proyecto LoToDeliver):
+     deposito/layout                 bloques y posiciones (lo arma la web)
+     deposito/dias/{día}/pos/{pos}   { it:[{ s:SKU, p:pallets, v:vencimiento, l:lote }], ap }
+     deposito/movimientos/{día}/{id} registro de cada ingreso, movimiento, abastecimiento y conteo
+     deposito/asig/{pos}             SKU asignado a cada frente de cancha (para saber qué reponer)
+     deposito/conteos/{pos}          último conteo de cada posición
+   Cada operación lee las posiciones en Firebase justo antes de escribir y manda todo junto en un
+   solo cambio. Sin señal queda en la cola del teléfono y se envía sola al volver. */
+/* global L, LTFirebase */
+(function () {
+  'use strict';
+  var SEM = window.DEP_SEMILLA;
+  var fb = window.LTFirebase && LTFirebase.crear(window.LT_FIREBASE, { prefijo: 'ldDep' });
+  var M = 111320;
+  var ABC = { A: '#2ECC71', B: '#F5D233', C: '#F58A1F' };
+  var HOY = LTFirebase.dia();
+  var $app = document.getElementById('app'), $hoja = document.getElementById('hoja'), $velo = document.getElementById('velo');
+
+  function leer(k, d) { try { var v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } }
+  function guardar(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* lleno */ } }
+  function copia(o) { return JSON.parse(JSON.stringify(o)); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function fdia(d) { if (!d) return ''; var p = String(d).split('-'); return p[2] + '/' + p[1] + (p[0] !== HOY.slice(0, 4) ? '/' + p[0].slice(2) : ''); }
+  function hora(t) { var d = new Date(t); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+  function diasHasta(v) { return Math.round((new Date(v + 'T00:00:00') - new Date(HOY + 'T00:00:00')) / 864e5); }
+  function aFb(k) { return k.replace('|', '~'); }
+  function deFb(k) { return k.replace('~', '|'); }
+  function usuario() { return fb && fb.sesion() ? fb.sesion().usuario : 'sin-sesion'; }
+
+  // ---------- estado ----------
+  var layout = leer('ldDepLayout', null) || copia(SEM); delete layout.pos; delete layout.dia;
+  var skus = leer('ldDepSkus', {});
+  var pos = {}, asig = leer('ldDepAsig', {}), conteos = leer('ldDepConteos', {}), movs = {};
+  var listo = false, escuchas = [];
+
+  // ---------- cálculos ----------
+  function bloques() { return Object.keys(layout.bloques).map(function (id) { return layout.bloques[id]; }); }
+  function celdas(b) {
+    var r = [];
+    for (var f = 0; f < b.filas; f++) for (var c = 0; c < b.cols; c++) if (!(b.off && b.off[f + '-' + c])) r.push({ f: f, c: c, k: b.id + '|' + f + '-' + c });
+    return r;
+  }
+  function todas() { var r = []; bloques().forEach(function (b) { celdas(b).forEach(function (x) { x.b = b; r.push(x); }); }); return r; }
+  function bloqueDe(k) { return layout.bloques[k.split('|')[0]]; }
+  function existe(k) { var b = bloqueDe(k); if (!b) return false; var fc = k.split('|')[1].split('-'); return +fc[0] < b.filas && +fc[1] < b.cols && !(b.off && b.off[k.split('|')[1]]); }
+  function itemsDe(k) { return pos[k] && pos[k].it ? pos[k].it : []; }
+  function capDe(k) { var b = bloqueDe(k), p = pos[k]; return ((p && p.ap) || b.apil) * (b.prof || 1); }
+  function palDe(k) { return itemsDe(k).reduce(function (s, i) { return s + (+i.p || 0); }, 0); }
+  function libre(k) { return Math.max(0, capDe(k) - palDe(k)); }
+  function catDe(k) { var b = bloqueDe(k); return b && b.abc ? b.abc[k.split('|')[1]] || '' : ''; }
+  function esCancha(k) { var b = bloqueDe(k); return b && b.tipo === 'cancha'; }
+  function skuDeFrente(k) { var it = itemsDe(k); return it.length && it[0].s ? it[0].s : asig[k] || ''; }
+  function nombre(k) {
+    var b = bloqueDe(k), fc = k.split('|')[1].split('-');
+    return (b ? b.nombre : k) + ' · F' + (+fc[0] + 1) + ' P' + (+fc[1] + 1);
+  }
+  function desc(s) { var x = skus[s]; return x ? x.d : 'No está en el maestro de Chess'; }
+  function vtoHtml(v) {
+    if (!v) return '';
+    var d = diasHasta(v), cls = d < 0 ? 'venc' : d <= 30 ? 'pronto' : '';
+    return '<span class="vto ' + cls + '">' + (d < 0 ? 'Vencido ' : 'Vto ') + esc(fdia(v)) + '</span>';
+  }
+  function resumen() {
+    var r = { cap: 0, pal: 0, posT: 0, posOc: 0 };
+    todas().forEach(function (x) { var p = palDe(x.k); r.cap += capDe(x.k); r.pal += p; r.posT++; if (p) r.posOc++; });
+    return r;
+  }
+  function pct(a, b) { return b ? Math.round(a / b * 1000) / 10 : 0; }
+  function stockSku(s) {
+    var r = [];
+    todas().forEach(function (x) { itemsDe(x.k).forEach(function (i) { if (i.s === s && +i.p > 0) r.push({ k: x.k, i: i }); }); });
+    return r.sort(function (a, b) { return (a.i.v || '9999') < (b.i.v || '9999') ? -1 : (a.i.v || '9999') > (b.i.v || '9999') ? 1 : 0; });
+  }
+  function totalSku(s) { return stockSku(s).reduce(function (t, x) { return t + (+x.i.p || 0); }, 0); }
+
+  // ---------- operaciones ----------
+  function mismo(a, b) { return a.s === b.s && (a.v || '') === (b.v || '') && (a.l || '') === (b.l || ''); }
+  function sumar(lista, item, n) {
+    var x = lista.filter(function (i) { return mismo(i, item); })[0];
+    if (x) x.p = (+x.p || 0) + n; else { var nuevo = { s: item.s, p: n }; if (item.v) nuevo.v = item.v; if (item.l) nuevo.l = item.l; lista.push(nuevo); }
+  }
+  function restar(lista, item, n) {
+    var x = lista.filter(function (i) { return mismo(i, item); })[0];
+    if (!x) x = lista.filter(function (i) { return i.s === item.s; })[0];
+    if (!x) return false;
+    x.p = Math.max(0, (+x.p || 0) - n);
+    if (!x.p) lista.splice(lista.indexOf(x), 1);
+    return true;
+  }
+  function limpio(p) {
+    if (!p) return null;
+    var it = (p.it || []).filter(function (i) { return i.s && +i.p > 0; });
+    if (!it.length && !p.ap) return null;
+    var o = { it: it }; if (p.ap) o.ap = p.ap; return o;
+  }
+  // Lee de Firebase las posiciones involucradas (por si otro las cambió recién) y aplica `cambiar`.
+  function operar(claves, cambiar, mov) {
+    var leerTodas = fb && fb.sesion() && navigator.onLine !== false
+      ? Promise.all(claves.map(function (k) { return fb.get('deposito/dias/' + HOY + '/pos/' + aFb(k)).catch(function () { return undefined; }); }))
+      : Promise.resolve(claves.map(function () { return undefined; }));
+    return leerTodas.then(function (frescas) {
+      var trabajo = {};
+      claves.forEach(function (k, n) { trabajo[k] = copia(frescas[n] !== undefined ? frescas[n] || { it: [] } : pos[k] || { it: [] }); trabajo[k].it = trabajo[k].it || []; });
+      var error = cambiar(trabajo);
+      if (error) throw new Error(error);
+      var upd = {};
+      claves.forEach(function (k) { pos[k] = limpio(trabajo[k]) || { it: [] }; upd['dias/' + HOY + '/pos/' + aFb(k)] = limpio(trabajo[k]); });
+      var id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      mov.t = Date.now(); mov.u = usuario();
+      movs[id] = mov; upd['movimientos/' + HOY + '/' + id] = mov;
+      var r = resumen(); upd['resumen/' + HOY] = { pal: r.pal, cap: r.cap, pos: r.posT, posOc: r.posOc };
+      (mov.asig || []).forEach(function (x) { asig[x[0]] = x[1]; upd['asig/' + aFb(x[0])] = x[1]; });
+      delete mov.asig;
+      if (mov.tipo === 'conteo') claves.forEach(function (k) { conteos[k] = { t: mov.t, u: mov.u }; upd['conteos/' + aFb(k)] = conteos[k]; });
+      guardarLocal();
+      if (fb && fb.sesion()) fb.encolar('patch', 'deposito', upd).then(estadoCola);
+      return mov;
+    });
+  }
+  function asignarSiFalta(k, s, lista) { if (esCancha(k) && s && !asig[k]) lista.push([k, s]); }
+  function ingresar(destinos, item, extra) {
+    var claves = destinos.map(function (d) { return d.k; }), a = [];
+    destinos.forEach(function (d) { asignarSiFalta(d.k, item.s, a); });
+    return operar(claves, function (w) { destinos.forEach(function (d) { sumar(w[d.k].it, item, d.n); }); },
+      Object.assign({ tipo: 'ingreso', s: item.s, v: item.v || null, l: item.l || null, p: destinos.reduce(function (t, d) { return t + d.n; }, 0), a: destinos.map(function (d) { return [d.k, d.n]; }), asig: a }, extra || {}));
+  }
+  function mover(de, a, item, n, tipo) {
+    if (de === a) return Promise.reject(new Error('El origen y el destino son la misma posición.'));
+    var lista = []; asignarSiFalta(a, item.s, lista);
+    return operar([de, a], function (w) {
+      var hay = w[de].it.filter(function (i) { return i.s === item.s; }).reduce(function (t, i) { return t + (+i.p || 0); }, 0);
+      if (hay < n) return 'En ' + nombre(de) + ' hay ' + hay + ' pallets de ' + item.s + ' (alguien lo cambió recién). Revisá y volvé a intentar.';
+      restar(w[de].it, item, n); sumar(w[a].it, item, n);
+    }, { tipo: tipo || 'mover', s: item.s, v: item.v || null, p: n, de: de, a: a, asig: lista });
+  }
+  function contar(k, contado) {
+    var esperado = copia(itemsDe(k));
+    var igual = JSON.stringify(esperado.map(function (i) { return [i.s, +i.p, i.v || '']; }).sort()) === JSON.stringify(contado.map(function (i) { return [i.s, +i.p, i.v || '']; }).sort());
+    return operar([k], function (w) { w[k].it = copia(contado); }, { tipo: 'conteo', a: k, ok: igual, esp: esperado, cont: copia(contado) });
+  }
+
+  // ---------- datos: carga y escucha ----------
+  function guardarLocal() { guardar('ldDepDia:' + HOY, { pos: pos }); guardar('ldDepAsig', asig); guardar('ldDepConteos', conteos); }
+  function posDesdeFb(v) { var r = {}; Object.keys(v || {}).forEach(function (k) { r[deFb(k)] = v[k]; }); return r; }
+  function iniciarDatos() {
+    var loc = leer('ldDepDia:' + HOY, null);
+    if (loc) pos = loc.pos || {};
+    fetch('../skus.json', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+      if (j && Object.keys(j).length > Object.keys(skus).length) { skus = j; guardar('ldDepSkus', skus); }
+    }).catch(function () {});
+    if (!fb || !fb.sesion()) { listo = true; render(); return; }
+    escuchas.forEach(function (e) { e.cerrar(); }); escuchas = [];
+    Promise.all([fb.get('deposito/layout'), fb.get('deposito/dias/' + HOY), fb.get('deposito/asig'), fb.get('deposito/skus', '&shallow=true')]).then(function (r) {
+      if (r[0] && r[0].bloques) { layout = r[0]; guardar('ldDepLayout', layout); }
+      var arranque = r[1] && r[1].pos ? Promise.resolve(null) : arrastrarDia();
+      return arranque.then(function () {
+        if (r[1] && r[1].pos) pos = posDesdeFb(r[1].pos);
+        if (r[2]) asig = posDesdeFb(r[2]);
+        else sembrarAsig();
+        if (r[3]) fb.get('deposito/skus').then(function (v) { if (v) { skus = v; guardar('ldDepSkus', skus); } }).catch(function () {});
+        guardarLocal(); listo = true; render(); escuchar();
+      });
+    }).catch(function (e) { aviso(e.message, 'err'); listo = true; render(); });
+  }
+  // Día sin datos: arranca con lo del último día cargado (igual que la web).
+  function arrastrarDia() {
+    return fb.get('deposito/resumen', '&shallow=true').then(function (v) {
+      var prev = Object.keys(v || {}).filter(function (d) { return d < HOY; }).sort().pop();
+      if (!prev) { pos = posDesdeFb(Object.keys(SEM.pos).reduce(function (o, k) { o[aFb(k)] = SEM.pos[k]; return o; }, {})); return null; }
+      return fb.get('deposito/dias/' + prev).then(function (x) {
+        pos = posDesdeFb(x && x.pos);
+        var p = {}; Object.keys(pos).forEach(function (k) { var c = limpio(pos[k]); if (c) p[aFb(k)] = c; });
+        return fb.patch('deposito/dias/' + HOY, { pos: p, desde: prev });
+      });
+    });
+  }
+  function sembrarAsig() {
+    var upd = {};
+    todas().forEach(function (x) { if (x.b.tipo === 'cancha') { var it = itemsDe(x.k); if (it.length && it[0].s) { asig[x.k] = it[0].s; upd[aFb(x.k)] = it[0].s; } } });
+    if (Object.keys(upd).length) fb.encolar('patch', 'deposito/asig', upd);
+  }
+  function escuchar() {
+    var falla = function (e) { estado.err = e.message; pintarEstado(); };
+    escuchas.push(fb.escuchar('deposito/dias/' + HOY + '/pos', function (v) { pos = posDesdeFb(v); guardarLocal(); refrescar(); }, falla));
+    escuchas.push(fb.escuchar('deposito/movimientos/' + HOY, function (v) { movs = v || {}; if (pantalla === 'inicio') render(); }, falla));
+    escuchas.push(fb.escuchar('deposito/layout', function (v) { if (v && v.bloques) { layout = v; guardar('ldDepLayout', layout); refrescar(); } }, falla));
+    fb.get('deposito/conteos').then(function (v) { if (v) { conteos = posDesdeFb(v); guardarLocal(); } }).catch(function () {});
+  }
+  var estado = { err: null };
+  function estadoCola() { pintarEstado(); }
+  function pintarEstado() {
+    var el = document.getElementById('estado'); if (!el) return;
+    var n = fb ? fb.pendientes() : 0;
+    el.innerHTML = n ? '<span class="luz no"></span>' + n + ' sin enviar' : estado.err ? '<span class="luz no"></span>Sin conexión' : '<span class="luz"></span>' + esc(usuario());
+  }
+  if (fb) { fb.alCambiarCola = pintarEstado; fb.alVencer = function () { aviso('La sesión venció. Volvé a entrar.', 'err'); render(); }; }
+  // Refresca la pantalla actual sin perder lo que se está escribiendo.
+  function refrescar() {
+    if (pantalla === 'mapa') { restilar(); pintarKpiMapa(); }
+    else if (pantalla === 'inicio') render();
+    else if (pantalla === 'buscar' && ctx.sku && !document.activeElement.matches('input')) render();
+  }
+
+  // ---------- interfaz: piezas ----------
+  var pantalla = 'inicio', ctx = {};
+  var ICON = {
+    mapa: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9M15 21V9"/></svg>',
+    buscar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+    ingreso: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0-4-4m4 4 4-4"/><path d="M4 17v3h16v-3"/></svg>',
+    rot: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12a8 8 0 0 1 14-5.3L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-14 5.3L4 15"/><path d="M4 20v-5h5"/></svg>',
+    abast: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="12" width="7" height="8"/><rect x="14" y="4" width="7" height="16"/><path d="M6 9V6h8M11 3l3 3-3 3"/></svg>'
+  };
+  function barra(titulo, conVolver, destino) {
+    return '<header class="barra">' + (conVolver ? '<button class="volver" data-ir="' + (destino || 'inicio') + '" aria-label="Volver">‹</button>' : '') +
+      '<h1><small>LoToWarehouse</small>' + esc(titulo) + '</h1><div class="estado" id="estado"></div></header>';
+  }
+  function campoSku(id, valor, ph) {
+    if (valor) return '<div class="sku-elegido"><div><b>' + esc(valor) + '</b><span>' + esc(desc(valor)) + (skus[valor] && skus[valor].bp ? ' · ' + skus[valor].bp + ' bultos/pallet' : '') + '</span></div><button class="btn sec peq" data-skuborra="' + id + '">Cambiar</button></div>';
+    return '<div class="sku-caja"><input class="inp" id="' + id + '" inputmode="search" autocomplete="off" placeholder="' + esc(ph || 'Código o descripción') + '" data-sku="' + id + '"><ul class="sugs" id="' + id + '-s" hidden></ul></div>';
+  }
+  function sugerir(texto) {
+    texto = texto.trim().toLowerCase(); if (!texto) return [];
+    var enDep = {}; todas().forEach(function (x) { itemsDe(x.k).forEach(function (i) { enDep[i.s] = 1; }); });
+    var r = Object.keys(skus).filter(function (k) {
+      return (!skus[k].a || enDep[k]) && (k.indexOf(texto) === 0 || (skus[k].d || '').toLowerCase().indexOf(texto) >= 0);
+    });
+    if (!skus[texto] && /^\d+$/.test(texto) && r.indexOf(texto) < 0 && enDep[texto]) r.unshift(texto);
+    return r.sort(function (a, b) { return (enDep[b] || 0) - (enDep[a] || 0) || (a.indexOf(texto) === 0 ? -1 : 0) - (b.indexOf(texto) === 0 ? -1 : 0) || a - b; }).slice(0, 25)
+      .map(function (k) { return { k: k, d: skus[k] ? skus[k].d : '', en: enDep[k] }; });
+  }
+  function filaPos(k, extra, acc) {
+    var it = itemsDe(k), cat = catDe(k);
+    return '<div class="pos' + (acc ? ' btnable' : '') + '"' + (acc || '') + '><span class="cat ' + cat + '"></span><div><b>' + esc(nombre(k)) + '</b><div class="sub">' +
+      (it.length ? it.map(function (i) { return esc(i.s) + ' ×' + i.p + ' ' + vtoHtml(i.v); }).join(' · ') : 'Vacía' + (asig[k] ? ' · frente de ' + esc(asig[k]) : '')) +
+      (extra || '') + '</div></div><div class="n">' + palDe(k) + '/' + capDe(k) + '<small>pallets</small></div></div>';
+  }
+  function abrirHoja(html) { $hoja.innerHTML = html; $hoja.hidden = false; $velo.hidden = false; $hoja.scrollTop = 0; }
+  function cerrarHoja() { $hoja.hidden = true; $velo.hidden = true; $hoja.innerHTML = ''; }
+  $velo.onclick = cerrarHoja;
+  var tAviso;
+  function aviso(t, tipo) { var a = document.getElementById('aviso'); a.textContent = t; a.className = 'aviso ' + (tipo || ''); a.hidden = false; clearTimeout(tAviso); tAviso = setTimeout(function () { a.hidden = true; }, 3200); }
+
+  // Selector de posición: elige un bloque y toca la posición en su grilla en miniatura.
+  function elegirPosicion(titulo, opciones, alElegir) {
+    var b0 = opciones.bloque || (opciones.sugeridas && opciones.sugeridas[0] ? opciones.sugeridas[0].split('|')[0] : bloques()[0].id);
+    var pintar = function (bid) {
+      var b = layout.bloques[bid];
+      var h = '<h2>' + esc(titulo) + '</h2>';
+      if (opciones.sugeridas && opciones.sugeridas.length) {
+        h += '<p class="sub">Sugeridas</p><div>' + opciones.sugeridas.slice(0, 5).map(function (k) { return filaPos(k, '', ' data-pick="' + esc(k) + '"'); }).join('') + '</div><p class="sub" style="margin-top:10px">O elegí en el plano</p>';
+      }
+      h += '<label class="campo">Cancha / zona<select id="pick-b">' + bloques().map(function (x) { return '<option value="' + esc(x.id) + '"' + (x.id === bid ? ' selected' : '') + '>' + esc(x.nombre) + '</option>'; }).join('') + '</select></label>';
+      h += '<div class="mini" style="grid-template-columns:repeat(' + b.cols + ',minmax(40px,1fr))">';
+      for (var f = 0; f < b.filas; f++) for (var c = 0; c < b.cols; c++) {
+        var k = b.id + '|' + f + '-' + c, off = b.off && b.off[f + '-' + c];
+        if (off) { h += '<button disabled aria-hidden="true"></button>'; continue; }
+        var pal = palDe(k), cap = capDe(k), cat = catDe(k), tiene = opciones.sku && itemsDe(k).some(function (i) { return i.s === opciones.sku; });
+        var ok = !opciones.filtro || opciones.filtro(k);
+        h += '<button data-pick="' + esc(k) + '" class="' + (pal >= cap ? 'llena' : pal ? 'oc' : '') + (tiene ? ' sku' : '') + '"' + (cat ? ' style="--c:' + ABC[cat] + '"' : '') + (ok ? '' : ' disabled') + ' aria-label="' + esc(nombre(k)) + ', ' + pal + ' de ' + cap + '">' + pal + '/' + cap + '</button>';
+      }
+      h += '</div><p class="sub chico">Cada cuadro es una posición (pallets/capacidad). Borde naranja: ya tiene el SKU. El punto de color es la categoría A/B/C.</p><button class="btn sec" data-cerrar>Cancelar</button>';
+      abrirHoja(h);
+      document.getElementById('pick-b').onchange = function (e) { pintar(e.target.value); };
+      $hoja.querySelectorAll('[data-pick]').forEach(function (el) { el.onclick = function () { cerrarHoja(); alElegir(el.dataset.pick); }; });
+      $hoja.querySelector('[data-cerrar]').onclick = cerrarHoja;
+    };
+    pintar(b0);
+  }
+  // Destinos sugeridos para guardar un SKU: donde ya está con lugar, sus frentes, posiciones de piso vacías, resto.
+  function destinosPara(s, excluir) {
+    var xs = todas().filter(function (x) { return x.k !== excluir && libre(x.k) > 0; });
+    var puntaje = function (x) {
+      var it = itemsDe(x.k), tiene = it.some(function (i) { return i.s === s; }), otro = it.some(function (i) { return i.s !== s; });
+      if (tiene && !otro) return 0;
+      if (!it.length && asig[x.k] === s) return 1;
+      if (!it.length && x.b.tipo !== 'cancha') return 2;
+      if (!it.length && !asig[x.k]) return 3;
+      return 9;
+    };
+    return xs.map(function (x) { return { k: x.k, p: puntaje(x) }; }).filter(function (x) { return x.p < 9; })
+      .sort(function (a, b) { return a.p - b.p || libre(b.k) - libre(a.k); }).map(function (x) { return x.k; });
+  }
+
+  // ---------- pantallas ----------
+  function render() {
+    cerrarHoja();
+    if (!fb) { $app.innerHTML = barra('Depósito') + '<div class="cuerpo"><div class="tarj">Falta la configuración de Firebase.</div></div>'; return; }
+    if (!fb.sesion()) return pLogin();
+    if (!listo) { $app.innerHTML = barra('Depósito') + '<div class="cuerpo"><div class="tarj vacio">Cargando el depósito…</div></div>'; return; }
+    ({ inicio: pInicio, mapa: pMapa, buscar: pBuscar, ingreso: pIngreso, rotacion: pRotacion, mover: pMover, vencimientos: pVenc, inventario: pInventario, abastecer: pAbastecer }[pantalla] || pInicio)();
+    pintarEstado();
+    window.scrollTo(0, 0);
+  }
+  // Cada pantalla entra al historial: el botón "atrás" del celular vuelve a la anterior.
+  function ir(p, c, sinHistorial) {
+    if (pantallaMapa) { pantallaMapa.remove(); pantallaMapa = null; }
+    if (!sinHistorial && p !== pantalla) history.pushState({ p: p }, '', '#' + p);
+    pantalla = p; ctx = c || {}; render();
+  }
+  window.addEventListener('popstate', function () { var p = location.hash.slice(1) || 'inicio'; if ($hoja.hidden === false) cerrarHoja(); ir(p, {}, true); });
+
+  function pLogin() {
+    $app.innerHTML = '<form class="login" id="f-login"><img src="icono-192.png" alt=""><h1>LoToWarehouse</h1><p>Depósito CD Neuquén. Entrá con tu usuario de LoToDeliver.</p>' +
+      '<label class="campo">Usuario<input class="inp" id="l-u" autocomplete="username" autocapitalize="none" required></label>' +
+      '<label class="campo">Contraseña<input class="inp" id="l-c" type="password" autocomplete="current-password" required></label>' +
+      '<p class="error" id="l-err"></p><button class="btn prim">Entrar</button></form>';
+    document.getElementById('f-login').onsubmit = function (e) {
+      e.preventDefault();
+      var err = document.getElementById('l-err'); err.textContent = 'Entrando…';
+      fb.entrar(document.getElementById('l-u').value, document.getElementById('l-c').value).then(function () { listo = false; render(); iniciarDatos(); }, function (x) { err.textContent = x.message; });
+    };
+  }
+
+  function pInicio() {
+    var r = resumen(), p = pct(r.pal, r.cap);
+    var lista = Object.keys(movs).map(function (id) { return movs[id]; }).sort(function (a, b) { return b.t - a.t; }).slice(0, 12);
+    var nom = { ingreso: 'Ingreso', mover: 'Mov.', abast: 'Abast.', conteo: 'Conteo' };
+    $app.innerHTML = barra('Depósito CD Neuquén') + '<div class="cuerpo">' +
+      '<div class="ocup"><div class="big">' + p.toLocaleString('es-AR') + '%</div><div class="med"><i style="width:' + Math.min(100, p) + '%"></i></div><span>' + r.pal + ' de ' + r.cap + ' pallets · ' + r.posOc + ' de ' + r.posT + ' posiciones</span></div>' +
+      '<div class="menu">' +
+      '<button class="mbtn" data-ir="mapa">' + ICON.mapa + '<div><b>Ver depósito</b><span>Plano con ocupación y ABC</span></div></button>' +
+      '<button class="mbtn" data-ir="buscar">' + ICON.buscar + '<div><b>Buscar SKU</b><span>Dónde está y cuánto hay</span></div></button>' +
+      '<button class="mbtn prim" data-ir="ingreso">' + ICON.ingreso + '<div><b>Ingreso</b><span>Recibir pallets y ubicarlos</span></div></button>' +
+      '<button class="mbtn" data-ir="rotacion">' + ICON.rot + '<div><b>Rotación</b><span>Mover, vencimientos e inventario</span></div></button>' +
+      '<button class="mbtn ancho" data-ir="abastecer">' + ICON.abast + '<div><b>Abastecer canchas</b><span>Reponer frentes desde pallets en piso</span></div></button>' +
+      '</div>' +
+      '<div class="tarj"><h2>Movimientos de hoy</h2>' + (lista.length ? '<ul class="movs">' + lista.map(function (m) {
+        var txt = m.tipo === 'conteo' ? esc(nombre(m.a)) + (m.ok ? ' · coincide' : ' · <b>con diferencias</b>')
+          : m.tipo === 'ingreso' ? esc(m.s) + ' ×' + m.p + ' → ' + (m.a || []).map(function (x) { return esc(nombre(x[0])); }).join(', ')
+            : esc(m.s) + ' ×' + m.p + ' · ' + esc(nombre(m.de)) + ' → ' + esc(nombre(m.a));
+        return '<li><span class="tipo ' + m.tipo + '">' + (nom[m.tipo] || m.tipo) + '</span><span>' + txt + '</span><span class="hora">' + hora(m.t) + '<br>' + esc(m.u) + '</span></li>';
+      }).join('') + '</ul>' : '<p class="sub">Todavía no hay movimientos hoy.</p>') + '</div>' +
+      '<button class="btn sec" id="salir">Salir (' + esc(usuario()) + ')</button></div>';
+    document.getElementById('salir').onclick = function () { escuchas.forEach(function (e) { e.cerrar(); }); fb.salir(); render(); };
+  }
+
+  // ----- Ver depósito -----
+  var pantallaMapa = null, poligonos = {}, colorMapa = leer('ldDepMovilColor', 'ocup');
+  function aLL(x, y) {
+    var t = layout.trans, W = layout.croquis.ancho, H = layout.croquis.alto;
+    var dx = (x - W / 2) * t.esc, dy = (y - H / 2) * t.esc, a = t.ang * Math.PI / 180;
+    var rx = dx * Math.cos(a) - dy * Math.sin(a), ry = dx * Math.sin(a) + dy * Math.cos(a);
+    return L.latLng(t.lat - ry / M, t.lng + rx / (M * Math.cos(t.lat * Math.PI / 180)));
+  }
+  function poly(b, f, c) {
+    var pad = Math.min(b.cw, b.ch) * 0.08, x = b.x + c * b.cw + pad, y = b.y + f * b.ch + pad, w = b.cw - 2 * pad, h = b.ch - 2 * pad;
+    return [aLL(x, y), aLL(x + w, y), aLL(x + w, y + h), aLL(x, y + h)];
+  }
+  function estilo(k) {
+    var pal = palDe(k), cap = capDe(k), cat = catDe(k), col, fo;
+    if (colorMapa === 'abc') { col = cat ? ABC[cat] : '#8EC5E8'; fo = cat ? (pal ? 0.8 : 0.3) : (pal ? 0.35 : 0.06); }
+    else if (!pal) { col = '#8EC5E8'; fo = 0.08; }
+    else { col = pal > cap ? '#FF5A5A' : pal >= cap ? '#2ECC71' : '#F2B33D'; fo = 0.65; }
+    if (ctx.marcar && itemsDe(k).some(function (i) { return i.s === ctx.marcar; })) return { color: '#fff', weight: 3, fillColor: col, fillOpacity: 0.9 };
+    return { color: col, fillColor: col, fillOpacity: ctx.marcar ? fo * 0.3 : fo, weight: 1.2, opacity: ctx.marcar ? 0.4 : 0.95 };
+  }
+  function restilar() { Object.keys(poligonos).forEach(function (k) { poligonos[k].setStyle(estilo(k)); }); }
+  function pintarKpiMapa() { var el = document.getElementById('kpi-mapa'); if (el) { var r = resumen(); el.textContent = pct(r.pal, r.cap).toLocaleString('es-AR') + '% · ' + r.pal + '/' + r.cap + ' pallets'; } }
+  function pMapa() {
+    $app.innerHTML = barra('Ver depósito', true) + '<div class="mapa-v gris"><div class="mapa-top">' +
+      '<button class="chip" data-color="ocup" aria-pressed="' + (colorMapa === 'ocup') + '">Ocupación</button><button class="chip" data-color="abc" aria-pressed="' + (colorMapa === 'abc') + '">ABC</button>' +
+      (ctx.marcar ? '<button class="chip" aria-pressed="true" id="quitar">SKU ' + esc(ctx.marcar) + ' ✕</button>' : '') +
+      '<span class="chip" id="kpi-mapa" style="border:0;background:none"></span></div><div id="lienzo"></div><div class="ley" id="ley"></div></div>';
+    var ley = colorMapa === 'abc' ? ['A', 'B', 'C'].map(function (k) { return '<span><i style="border-color:' + ABC[k] + ';background:' + ABC[k] + '"></i>' + k + '</span>'; }).join('') + '<span>Relleno fuerte = con pallets</span>'
+      : '<span><i style="border-color:#8EC5E8"></i>Vacía</span><span><i style="border-color:#F2B33D;background:#F2B33D"></i>Con lugar</span><span><i style="border-color:#2ECC71;background:#2ECC71"></i>Completa</span><span><i style="border-color:#FF5A5A;background:#FF5A5A"></i>Excedida</span>';
+    document.getElementById('ley').innerHTML = ley + '<span>Tocá una posición para ver qué tiene</span>';
+    var alto = window.innerHeight - document.querySelector('.barra').offsetHeight - document.querySelector('.mapa-top').offsetHeight - document.getElementById('ley').offsetHeight;
+    document.getElementById('lienzo').style.height = Math.max(340, alto) + 'px';
+    var mapa = L.map('lienzo', { preferCanvas: true, zoomSnap: 0.25, maxZoom: 23, attributionControl: true, zoomControl: false });
+    pantallaMapa = mapa;
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 19, maxZoom: 23, attribution: 'Esri, Maxar' }).addTo(mapa);
+    var render2 = L.canvas({ padding: 0.3, tolerance: 4 }), bnd = null, etq = L.layerGroup().addTo(mapa);
+    poligonos = {};
+    bloques().forEach(function (b) {
+      celdas(b).forEach(function (x) {
+        var pg = L.polygon(poly(b, x.f, x.c), Object.assign({ renderer: render2 }, estilo(x.k))).addTo(mapa);
+        pg.on('click', function () { hojaPosicion(x.k); });
+        poligonos[x.k] = pg; bnd = bnd ? bnd.extend(pg.getBounds()) : pg.getBounds();
+      });
+    });
+    var etiquetas = function () {
+      etq.clearLayers(); if (mapa.getZoom() < 19.5) return;
+      bloques().forEach(function (b) { L.tooltip({ permanent: true, direction: 'center', className: 'etq', interactive: false }).setLatLng(aLL(b.x + b.cols * b.cw / 2, b.y - 0.9)).setContent(esc(b.nombre)).addTo(etq); });
+    };
+    mapa.on('zoomend', etiquetas);
+    if (ctx.ver && poligonos[ctx.ver]) mapa.setView(poligonos[ctx.ver].getBounds().getCenter(), 21.5); else mapa.fitBounds(bnd, { padding: [6, 6] });
+    etiquetas(); pintarKpiMapa();
+    $app.querySelectorAll('[data-color]').forEach(function (b) { b.onclick = function () { colorMapa = b.dataset.color; guardar('ldDepMovilColor', colorMapa); ir('mapa', ctx); }; });
+    var q = document.getElementById('quitar'); if (q) q.onclick = function () { ir('mapa', {}); };
+    if (ctx.ver) setTimeout(function () { hojaPosicion(ctx.ver); }, 200);
+  }
+  function hojaPosicion(k) {
+    var it = itemsDe(k), c = conteos[k];
+    abrirHoja('<h2>' + esc(nombre(k)) + '</h2><p class="sub">' + (catDe(k) ? 'Categoría ' + catDe(k) + ' · ' : '') + palDe(k) + ' de ' + capDe(k) + ' pallets' +
+      (asig[k] ? ' · frente de ' + esc(asig[k]) : '') + (c ? ' · contada el ' + new Date(c.t).toLocaleDateString('es-AR') : '') + '</p>' +
+      (it.length ? it.map(function (i) { return '<div class="pos"><span class="cat ' + catDe(k) + '"></span><div><b>' + esc(i.s) + '</b> ' + vtoHtml(i.v) + '<div class="sub">' + esc(desc(i.s)) + (i.l ? ' · lote ' + esc(i.l) : '') + '</div></div><div class="n">' + i.p + '<small>pallets</small></div></div>'; }).join('') : '<p class="vacio">Posición vacía</p>') +
+      '<div class="fila" style="margin-top:10px"><button class="btn prim" data-a="ing">Ingresar acá</button>' + (it.length ? '<button class="btn sec" data-a="mov">Mover desde acá</button>' : '') + '</div>' +
+      '<div class="fila" style="margin-top:8px"><button class="btn sec" data-a="cont">Contar</button><button class="btn sec" data-a="cerrar">Cerrar</button></div>');
+    $hoja.querySelector('[data-a=ing]').onclick = function () { ir('ingreso', { destinos: [{ k: k, n: 1 }], fijo: true }); };
+    var mv = $hoja.querySelector('[data-a=mov]'); if (mv) mv.onclick = function () { ir('mover', { de: k }); };
+    $hoja.querySelector('[data-a=cont]').onclick = function () { ir('inventario', { cola: [k], i: 0, suelto: true }); };
+    $hoja.querySelector('[data-a=cerrar]').onclick = cerrarHoja;
+  }
+
+  // ----- Buscar SKU -----
+  function pBuscar() {
+    var s = ctx.sku, h = barra('Buscar SKU', true) + '<div class="cuerpo"><div class="tarj">' + campoSku('b-sku', s, 'Código o descripción del SKU') + '</div>';
+    if (s) {
+      var st = stockSku(s), tot = totalSku(s), bp = skus[s] && skus[s].bp;
+      h += '<div class="tarj"><h2>' + tot + ' pallets en ' + st.length + ' ' + (st.length === 1 ? 'posición' : 'posiciones') + '</h2>' +
+        (bp ? '<p class="sub">≈ ' + (tot * bp).toLocaleString('es-AR') + ' bultos (' + bp + ' por pallet)</p>' : '') +
+        (st.length ? '<p class="sub chico">Ordenado por vencimiento: lo primero es lo que sale primero.</p>' + st.map(function (x) { return filaPos(x.k, '', ' data-ver="' + esc(x.k) + '"'); }).join('') : '<p class="vacio">No hay pallets de este SKU en el depósito.</p>') +
+        '<div class="fila" style="margin-top:10px"><button class="btn sec" id="b-mapa">Ver en el plano</button><button class="btn prim" id="b-ing">Ingresar</button></div></div>';
+    }
+    $app.innerHTML = h + '</div>';
+    enlazarSku(function (v) { ir('buscar', { sku: v }); }, function () { ir('buscar', {}); });
+    if (s) {
+      document.getElementById('b-mapa').onclick = function () { ir('mapa', { marcar: s }); };
+      document.getElementById('b-ing').onclick = function () { ir('ingreso', { sku: s }); };
+      $app.querySelectorAll('[data-ver]').forEach(function (el) { el.onclick = function () { ir('mapa', { ver: el.dataset.ver, marcar: s }); }; });
+    } else document.getElementById('b-sku').focus();
+  }
+  function enlazarSku(alElegir, alBorrar) {
+    $app.querySelectorAll('[data-skuborra]').forEach(function (b) { b.onclick = alBorrar; });
+    $app.querySelectorAll('[data-sku]').forEach(function (inp) {
+      var ul = document.getElementById(inp.id + '-s');
+      var pintar = function () {
+        var r = sugerir(inp.value);
+        ul.hidden = !r.length;
+        ul.innerHTML = r.map(function (x) { return '<li><button type="button" data-v="' + esc(x.k) + '"><b>' + esc(x.k) + '</b>' + (x.en ? ' · en depósito' : '') + '<span>' + esc(x.d) + '</span></button></li>'; }).join('');
+        ul.querySelectorAll('[data-v]').forEach(function (b) { b.onclick = function () { alElegir(b.dataset.v); }; });
+      };
+      inp.oninput = pintar;
+      inp.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); var v = inp.value.trim(); var r = sugerir(v); if (skus[v] || totalSku(v)) alElegir(v); else if (r.length === 1) alElegir(r[0].k); } };
+    });
+  }
+
+  // ----- Ingreso -----
+  function pIngreso() {
+    var c = ctx;
+    c.n = c.n || ''; c.destinos = c.destinos || null;
+    var h = barra('Ingreso', true) + '<div class="cuerpo">' +
+      '<div class="tarj"><div class="paso"><i>1</i>¿Qué entra?</div>' + campoSku('i-sku', c.sku) +
+      (c.sku ? '<div class="dos" style="margin-top:10px"><label class="campo">Pallets<input id="i-n" type="number" inputmode="numeric" min="1" value="' + esc(c.n) + '" placeholder="0"></label>' +
+        '<label class="campo">Vencimiento<input id="i-v" type="date" value="' + esc(c.v || '') + '"></label></div>' +
+        '<div class="dos"><label class="campo">Lote (opcional)<input id="i-l" value="' + esc(c.l || '') + '"></label><label class="campo">Remito (opcional)<input id="i-r" value="' + esc(c.r || '') + '" inputmode="numeric"></label></div>' : '') + '</div>';
+    if (c.sku && +c.n > 0) {
+      if (!c.destinos) c.destinos = repartir(c.sku, +c.n);
+      var asignados = c.destinos.reduce(function (t, d) { return t + (+d.n || 0); }, 0);
+      h += '<div class="tarj"><div class="paso"><i>2</i>¿Dónde va?</div><p class="sub chico">Sugerido: donde ya está el SKU con lugar, sus frentes y después pallets en piso vacías. Tocá una posición para cambiarla.</p><div class="reparto">' +
+        c.destinos.map(function (d, i) {
+          return '<div class="rep"><button class="lugar" data-cambiar="' + i + '"><b>' + esc(nombre(d.k)) + '</b><span>' + palDe(d.k) + '/' + capDe(d.k) + ' · ' + (itemsDe(d.k).length ? itemsDe(d.k).map(function (x) { return esc(x.s); }).join(', ') : 'vacía') + '</span></button>' +
+            '<input class="inp" type="number" inputmode="numeric" min="1" value="' + d.n + '" data-cant="' + i + '" aria-label="Pallets"><button class="x" data-quitar="' + i + '" aria-label="Quitar">×</button></div>';
+        }).join('') + '</div><button class="btn sec peq" id="i-otra">+ Otra posición</button>' +
+        '<p class="sub" style="margin-top:8px">' + (asignados === +c.n ? 'Ubicados los ' + c.n + ' pallets.' : '<b style="color:var(--rojo)">Ubicados ' + asignados + ' de ' + c.n + ' pallets.</b>') + '</p></div>' +
+        '<button class="btn prim" id="i-ok"' + (asignados !== +c.n ? ' disabled' : '') + '>Confirmar ingreso</button>';
+    }
+    $app.innerHTML = h + '</div>';
+    enlazarSku(function (v) { c.sku = v; c.destinos = null; render(); }, function () { c.sku = null; c.destinos = null; render(); });
+    if (!c.sku) { document.getElementById('i-sku').focus(); return; }
+    var nInp = document.getElementById('i-n');
+    nInp.onchange = function () { c.n = Math.max(0, Math.round(+nInp.value || 0)); c.destinos = c.destinos && c.destinos.length === 1 && c.fijo ? [{ k: c.destinos[0].k, n: c.n }] : null; render(); };
+    ['v', 'l', 'r'].forEach(function (f) { document.getElementById('i-' + f).onchange = function (e) { c[f] = e.target.value.trim(); }; });
+    if (!c.n) { nInp.focus(); return; }
+    $app.querySelectorAll('[data-cant]').forEach(function (inp) { inp.onchange = function () { c.destinos[+inp.dataset.cant].n = Math.max(1, Math.round(+inp.value || 1)); render(); }; });
+    $app.querySelectorAll('[data-quitar]').forEach(function (b) { b.onclick = function () { c.destinos.splice(+b.dataset.quitar, 1); render(); }; });
+    $app.querySelectorAll('[data-cambiar]').forEach(function (b) {
+      b.onclick = function () { var i = +b.dataset.cambiar; elegirPosicion('Cambiar destino', { sku: c.sku, sugeridas: destinosPara(c.sku), bloque: c.destinos[i].k.split('|')[0] }, function (k) { c.destinos[i].k = k; render(); }); };
+    });
+    document.getElementById('i-otra').onclick = function () {
+      var falta = +c.n - c.destinos.reduce(function (t, d) { return t + (+d.n || 0); }, 0);
+      elegirPosicion('Agregar destino', { sku: c.sku, sugeridas: destinosPara(c.sku).filter(function (k) { return !c.destinos.some(function (d) { return d.k === k; }); }) }, function (k) { c.destinos.push({ k: k, n: Math.max(1, Math.min(falta, libre(k)) || 1) }); render(); });
+    };
+    document.getElementById('i-ok').onclick = function (e) {
+      e.target.disabled = true;
+      var sobre = c.destinos.filter(function (d) { return d.n > libre(d.k); });
+      var item = { s: c.sku, v: c.v || '', l: c.l || '' };
+      ingresar(c.destinos.map(function (d) { return { k: d.k, n: +d.n }; }), item, c.r ? { remito: c.r } : null).then(function () {
+        aviso('Ingreso registrado: ' + c.n + ' pallets de ' + c.sku + (sobre.length ? ' (quedó más que la capacidad en ' + sobre.length + ' posición)' : ''), 'ok');
+        ir('ingreso', { sku: null, v: c.v, r: c.r });
+      }, function (x) { aviso(x.message, 'err'); e.target.disabled = false; });
+    };
+  }
+  function repartir(s, n) {
+    var r = [], resto = n;
+    destinosPara(s).forEach(function (k) { if (resto <= 0) return; var x = Math.min(resto, libre(k)); if (x > 0) { r.push({ k: k, n: x }); resto -= x; } });
+    if (resto > 0 && r.length) r[r.length - 1].n += resto;
+    return r;
+  }
+
+  // ----- Rotación -----
+  function pRotacion() {
+    var conV = todas().some(function (x) { return itemsDe(x.k).some(function (i) { return i.v; }); });
+    $app.innerHTML = barra('Rotación', true) + '<div class="cuerpo"><div class="menu">' +
+      '<button class="mbtn ancho" data-ir="mover">' + ICON.rot + '<div><b>Mover pallets</b><span>Reubicar de una posición a otra</span></div></button>' +
+      '<button class="mbtn ancho" data-ir="vencimientos">' + ICON.buscar + '<div><b>Rotación por vencimiento</b><span>' + (conV ? 'Próximos a vencer y qué adelantar (FEFO)' : 'Cargá vencimientos en los ingresos para usarla') + '</span></div></button>' +
+      '<button class="mbtn ancho" data-ir="inventario">' + ICON.mapa + '<div><b>Inventario rotativo</b><span>Contar posición por posición, una zona por vez</span></div></button>' +
+      '</div></div>';
+  }
+
+  function pMover() {
+    var c = ctx;
+    var h = barra('Mover pallets', true, 'rotacion') + '<div class="cuerpo"><div class="tarj"><div class="paso"><i>1</i>Desde</div>' +
+      (c.de ? filaPos(c.de) + '<button class="btn sec peq" id="m-de">Cambiar origen</button>' : '<button class="btn sec" id="m-de">Elegir posición de origen</button>') + '</div>';
+    if (c.de) {
+      var it = itemsDe(c.de);
+      if (!it.length) h += '<div class="tarj vacio">Esa posición está vacía.</div>';
+      else {
+        if (c.idx == null || !it[c.idx]) c.idx = 0;
+        var item = it[c.idx];
+        c.n = Math.min(c.n || item.p, item.p);
+        h += '<div class="tarj"><div class="paso"><i>2</i>Qué y cuánto</div>' +
+          (it.length > 1 ? '<div class="chips" style="margin-bottom:8px">' + it.map(function (i, n) { return '<button class="chip" data-idx="' + n + '" aria-pressed="' + (n === c.idx) + '">' + esc(i.s) + (i.v ? ' · ' + fdia(i.v) : '') + ' ×' + i.p + '</button>'; }).join('') + '</div>' : '') +
+          '<p><b>' + esc(item.s) + '</b> ' + vtoHtml(item.v) + '<br><span class="sub">' + esc(desc(item.s)) + '</span></p>' +
+          '<label class="campo">Pallets a mover (hay ' + item.p + ')<input id="m-n" type="number" inputmode="numeric" min="1" max="' + item.p + '" value="' + c.n + '"></label></div>' +
+          '<div class="tarj"><div class="paso"><i>3</i>Hacia</div>' +
+          (c.a ? filaPos(c.a) + '<button class="btn sec peq" id="m-a">Cambiar destino</button>' : '<button class="btn sec" id="m-a">Elegir posición de destino</button>') + '</div>';
+        if (c.a) h += '<div class="resumen-mov"><div><b>' + esc(nombre(c.de)) + '</b></div><div class="fl">→</div><div><b>' + esc(nombre(c.a)) + '</b></div></div>' +
+          (c.n > libre(c.a) ? '<p class="sub" style="color:var(--rojo)">En el destino entran ' + libre(c.a) + ' pallets; va a quedar excedida.</p>' : '') +
+          '<button class="btn prim" id="m-ok">Mover ' + c.n + ' pallet' + (c.n > 1 ? 's' : '') + '</button>';
+      }
+    }
+    $app.innerHTML = h + '</div>';
+    document.getElementById('m-de').onclick = function () {
+      elegirPosicion('Origen', { filtro: function (k) { return palDe(k) > 0; }, bloque: c.de && c.de.split('|')[0] }, function (k) { c.de = k; c.idx = 0; c.n = 0; render(); });
+    };
+    if (!c.de || !itemsDe(c.de).length) return;
+    var item2 = itemsDe(c.de)[c.idx];
+    $app.querySelectorAll('[data-idx]').forEach(function (b) { b.onclick = function () { c.idx = +b.dataset.idx; c.n = 0; render(); }; });
+    document.getElementById('m-n').onchange = function (e) { c.n = Math.max(1, Math.min(item2.p, Math.round(+e.target.value || 1))); render(); };
+    document.getElementById('m-a').onclick = function () {
+      elegirPosicion('Destino', { sku: item2.s, sugeridas: destinosPara(item2.s, c.de), bloque: c.a && c.a.split('|')[0], filtro: function (k) { return k !== c.de; } }, function (k) { c.a = k; render(); });
+    };
+    var ok = document.getElementById('m-ok');
+    if (ok) ok.onclick = function () {
+      ok.disabled = true;
+      mover(c.de, c.a, item2, c.n, c.tipo).then(function () { aviso('Movido: ' + c.n + ' de ' + item2.s + ' a ' + nombre(c.a), 'ok'); ir(c.volver || 'mover', {}); }, function (x) { aviso(x.message, 'err'); ok.disabled = false; });
+    };
+  }
+
+  function pVenc() {
+    var todo = [];
+    todas().forEach(function (x) { itemsDe(x.k).forEach(function (i) { if (i.v) todo.push({ k: x.k, i: i, d: diasHasta(i.v) }); }); });
+    todo.sort(function (a, b) { return a.d - b.d; });
+    // FEFO: en cancha (picking) tiene que estar lo que vence antes. Si en piso hay del mismo SKU con
+    // vencimiento anterior al de la cancha, conviene adelantarlo.
+    var sug = [];
+    var porSku = {}; todo.forEach(function (x) { (porSku[x.i.s] = porSku[x.i.s] || []).push(x); });
+    Object.keys(porSku).forEach(function (s) {
+      var enC = porSku[s].filter(function (x) { return esCancha(x.k); }), enP = porSku[s].filter(function (x) { return !esCancha(x.k); });
+      if (!enC.length || !enP.length) return;
+      var peorC = enC.reduce(function (m, x) { return x.i.v > m.i.v ? x : m; }), mejorP = enP[0];
+      if (mejorP.i.v < peorC.i.v) sug.push({ s: s, de: mejorP, cancha: peorC });
+    });
+    var h = barra('Rotación por vencimiento', true, 'rotacion') + '<div class="cuerpo">';
+    if (!todo.length) h += '<div class="tarj"><h2>Sin vencimientos cargados</h2><p>Para ordenar por vencimiento, cargá la fecha en cada ingreso (o al corregir un conteo). Los pallets sin fecha no entran en esta vista.</p><button class="btn prim" data-ir="ingreso">Ir a ingresos</button></div>';
+    else {
+      h += '<div class="tarj"><h2>Adelantar a cancha</h2>' + (sug.length ? '<p class="sub chico">En pallets en piso hay del mismo SKU que vence antes que lo que está en la cancha.</p>' + sug.map(function (x, n) {
+        return '<div class="pos btnable" data-sug="' + n + '"><span class="cat ' + catDe(x.cancha.k) + '"></span><div><b>' + esc(x.s) + '</b> · ' + esc(desc(x.s)) + '<div class="sub">Piso: ' + esc(nombre(x.de.k)) + ' ' + vtoHtml(x.de.i.v) + '<br>Cancha: ' + esc(nombre(x.cancha.k)) + ' ' + vtoHtml(x.cancha.i.v) + '</div></div><div class="n">›</div></div>';
+      }).join('') : '<p class="sub">Todo en orden: en las canchas está lo que vence primero.</p>') + '</div>';
+      h += '<div class="tarj"><h2>Próximos a vencer</h2>' + todo.slice(0, 60).map(function (x) {
+        return '<div class="pos btnable" data-ver="' + esc(x.k) + '"><span class="cat ' + catDe(x.k) + '"></span><div><b>' + esc(x.i.s) + '</b> ' + vtoHtml(x.i.v) + '<div class="sub">' + esc(nombre(x.k)) + ' · ' + (x.d < 0 ? 'vencido hace ' + (-x.d) + ' días' : x.d === 0 ? 'vence hoy' : 'faltan ' + x.d + ' días') + '</div></div><div class="n">' + x.i.p + '<small>pallets</small></div></div>';
+      }).join('') + '</div>';
+    }
+    $app.innerHTML = h + '</div>';
+    $app.querySelectorAll('[data-sug]').forEach(function (el) {
+      el.onclick = function () {
+        var x = sug[+el.dataset.sug], it = itemsDe(x.de.k), idx = it.indexOf(x.de.i);
+        var dest = libre(x.cancha.k) > 0 ? x.cancha.k : null;
+        ir('mover', { de: x.de.k, idx: idx < 0 ? 0 : idx, a: dest, n: 1, volver: 'vencimientos' });
+      };
+    });
+    $app.querySelectorAll('[data-ver]').forEach(function (el) { el.onclick = function () { hojaPosicion(el.dataset.ver); }; });
+  }
+
+  // ----- Inventario rotativo -----
+  function pInventario() {
+    var c = ctx;
+    if (!c.cola) {
+      var lista = bloques().map(function (b) {
+        var cs = celdas(b), ult = cs.map(function (x) { return conteos[x.k] ? conteos[x.k].t : 0; });
+        return { b: b, n: cs.length, min: Math.min.apply(null, ult), hechas: ult.filter(function (t) { return t && new Date(t).toISOString().slice(0, 10) === HOY; }).length };
+      }).sort(function (a, b) { return a.min - b.min; });
+      $app.innerHTML = barra('Inventario rotativo', true, 'rotacion') + '<div class="cuerpo"><div class="tarj"><h2>Elegí qué contar</h2><p class="sub">Arriba lo que hace más tiempo que no se cuenta. Se recorre posición por posición: confirmás lo que hay o lo corregís.</p>' +
+        lista.map(function (x, n) {
+          return '<div class="pos btnable" data-bl="' + esc(x.b.id) + '"><span class="cat"></span><div><b>' + esc(x.b.nombre) + '</b><div class="sub">' + x.n + ' posiciones · ' + (x.min ? 'último conteo completo ' + new Date(x.min).toLocaleDateString('es-AR') : 'nunca contada completa') + (x.hechas ? ' · hoy ' + x.hechas + '/' + x.n : '') + '</div></div><div class="n">' + (n === 0 ? '<small>sugerida</small>' : '') + '›</div></div>';
+        }).join('') + '</div></div>';
+      $app.querySelectorAll('[data-bl]').forEach(function (el) { el.onclick = function () { ir('inventario', { cola: celdas(layout.bloques[el.dataset.bl]).map(function (x) { return x.k; }), i: 0, ok: 0, dif: 0, nombre: layout.bloques[el.dataset.bl].nombre }); }; });
+      return;
+    }
+    if (c.i >= c.cola.length) {
+      $app.innerHTML = barra('Inventario rotativo', true, 'rotacion') + '<div class="cuerpo"><div class="tarj"><h2>' + (c.suelto ? 'Conteo registrado' : 'Terminaste ' + esc(c.nombre)) + '</h2><p>' + (c.ok || 0) + ' coinciden · <b>' + (c.dif || 0) + ' con diferencias</b> (quedaron corregidas)</p><button class="btn prim" data-ir="inventario">Contar otra zona</button></div></div>';
+      return;
+    }
+    var k = c.cola[c.i], it = itemsDe(k);
+    if (!c.edit) {
+      $app.innerHTML = barra('Inventario rotativo', true, c.suelto ? 'mapa' : 'inventario') + '<div class="cuerpo"><div class="tarj">' +
+        '<div class="contador"><h2>' + esc(nombre(k)) + '</h2><span class="sub">' + (c.i + 1) + ' de ' + c.cola.length + '</span></div><div class="prog"><i style="width:' + (c.i / c.cola.length * 100) + '%"></i></div>' +
+        '<p class="sub">Según el sistema hay:</p><div class="esperado">' + (it.length ? it.map(function (i) { return '<div class="it"><span><b>' + esc(i.s) + '</b> ' + vtoHtml(i.v) + '<br><span class="sub">' + esc(desc(i.s)) + '</span></span><b>' + i.p + '</b></div>'; }).join('') : '<div class="it"><span>Vacía</span></div>') + '</div>' +
+        '<div class="fila"><button class="btn verde" id="c-ok">✓ Coincide</button></div>' +
+        '<div class="fila" style="margin-top:8px"><button class="btn sec" id="c-corr">Corregir</button>' + (it.length ? '<button class="btn sec" id="c-vacia">Está vacía</button>' : '') + '</div>' +
+        (c.suelto ? '' : '<button class="btn sec peq" id="c-saltar" style="margin-top:10px">Saltar esta posición</button>') + '</div></div>';
+      var sig = function (ok) { if (ok) c.ok = (c.ok || 0) + 1; else c.dif = (c.dif || 0) + 1; c.i++; c.edit = null; render(); };
+      document.getElementById('c-ok').onclick = function () { contar(k, copia(it)).then(function () { sig(true); }, function (x) { aviso(x.message, 'err'); }); };
+      document.getElementById('c-corr').onclick = function () { c.edit = it.length ? copia(it) : [{ s: asig[k] || '', p: 0 }]; render(); };
+      var cv = document.getElementById('c-vacia'); if (cv) cv.onclick = function () { contar(k, []).then(function () { sig(false); }, function (x) { aviso(x.message, 'err'); }); };
+      var cs = document.getElementById('c-saltar'); if (cs) cs.onclick = function () { c.i++; render(); };
+      return;
+    }
+    $app.innerHTML = barra('Corregir conteo', true, 'inventario') + '<div class="cuerpo"><div class="tarj"><h2>' + esc(nombre(k)) + '</h2><p class="sub">Cargá lo que contaste. Capacidad: ' + capDe(k) + ' pallets.</p><div class="items-ed">' +
+      c.edit.map(function (i, n) {
+        return '<div class="item-ed">' + (i.s ? '<div class="sku-elegido"><div><b>' + esc(i.s) + '</b><span>' + esc(desc(i.s)) + '</span></div><button class="btn sec peq" data-borrasku="' + n + '">Cambiar</button></div>'
+          : '<div class="sku-caja"><input class="inp" id="e-sku' + n + '" data-sku="e-sku' + n + '" placeholder="SKU contado" autocomplete="off"><ul class="sugs" id="e-sku' + n + '-s" hidden></ul></div>') +
+          '<div class="dos" style="margin-top:8px"><label class="campo">Pallets<input type="number" inputmode="numeric" min="0" value="' + (+i.p || 0) + '" data-p="' + n + '"></label><label class="campo">Vencimiento<input type="date" value="' + esc(i.v || '') + '" data-v="' + n + '"></label></div>' +
+          '<button class="btn malo peq" data-quita="' + n + '">Quitar</button></div>';
+      }).join('') + '</div><button class="btn sec peq" id="e-mas">+ Otro SKU</button></div>' +
+      '<button class="btn prim" id="e-ok">Guardar conteo</button><button class="btn sec" id="e-cancel">Cancelar</button></div>';
+    $app.querySelectorAll('[data-sku]').forEach(function (inp) {
+      var n = +inp.id.replace('e-sku', ''), ul = document.getElementById(inp.id + '-s');
+      inp.oninput = function () {
+        var r = sugerir(inp.value); ul.hidden = !r.length;
+        ul.innerHTML = r.map(function (x) { return '<li><button type="button" data-v="' + esc(x.k) + '"><b>' + esc(x.k) + '</b><span>' + esc(x.d) + '</span></button></li>'; }).join('');
+        ul.querySelectorAll('[data-v]').forEach(function (b) { b.onclick = function () { c.edit[n].s = b.dataset.v; render(); }; });
+      };
+    });
+    $app.querySelectorAll('[data-borrasku]').forEach(function (b) { b.onclick = function () { c.edit[+b.dataset.borrasku].s = ''; render(); }; });
+    $app.querySelectorAll('[data-p]').forEach(function (inp) { inp.onchange = function () { c.edit[+inp.dataset.p].p = Math.max(0, Math.round(+inp.value || 0)); }; });
+    $app.querySelectorAll('[data-v]').forEach(function (inp) { if (inp.type === 'date') inp.onchange = function () { c.edit[+inp.dataset.v].v = inp.value; }; });
+    $app.querySelectorAll('[data-quita]').forEach(function (b) { b.onclick = function () { c.edit.splice(+b.dataset.quita, 1); render(); }; });
+    document.getElementById('e-mas').onclick = function () { c.edit.push({ s: '', p: 0 }); render(); };
+    document.getElementById('e-cancel').onclick = function () { c.edit = null; render(); };
+    document.getElementById('e-ok').onclick = function () {
+      var cont = c.edit.filter(function (i) { return i.s && +i.p > 0; }).map(function (i) { var o = { s: i.s, p: +i.p }; if (i.v) o.v = i.v; if (i.l) o.l = i.l; return o; });
+      contar(k, cont).then(function (m) { if (m.ok) c.ok = (c.ok || 0) + 1; else c.dif = (c.dif || 0) + 1; c.i++; c.edit = null; aviso('Conteo guardado', 'ok'); render(); }, function (x) { aviso(x.message, 'err'); });
+    };
+  }
+
+  // ----- Abastecer canchas -----
+  function pAbastecer() {
+    var c = ctx; c.filtro = c.filtro || 'todos';
+    var frentes = todas().filter(function (x) { return x.b.tipo === 'cancha' && libre(x.k) > 0 && skuDeFrente(x.k); })
+      .map(function (x) {
+        var s = skuDeFrente(x.k), origen = stockSku(s).filter(function (o) { return !esCancha(o.k); });
+        return { k: x.k, s: s, falta: libre(x.k), vacio: !palDe(x.k), cat: catDe(x.k), origen: origen, grupo: x.b.grupo };
+      });
+    var orden = { A: 0, B: 1, C: 2, '': 3 };
+    frentes.sort(function (a, b) { return (b.origen.length ? 1 : 0) - (a.origen.length ? 1 : 0) || (b.vacio ? 1 : 0) - (a.vacio ? 1 : 0) || orden[a.cat] - orden[b.cat] || b.falta - a.falta; });
+    var grupos = []; frentes.forEach(function (f) { if (grupos.indexOf(f.grupo) < 0) grupos.push(f.grupo); }); grupos.sort();
+    var vis = frentes.filter(function (f) { return c.filtro === 'todos' ? true : c.filtro === 'vacios' ? f.vacio : f.grupo === c.filtro; });
+    var conStock = vis.filter(function (f) { return f.origen.length; }), sinStock = vis.filter(function (f) { return !f.origen.length; });
+    var h = barra('Abastecer canchas', true) + '<div class="cuerpo"><div class="chips">' +
+      ['todos', 'vacios'].concat(grupos).map(function (g) { return '<button class="chip" data-f="' + esc(g) + '" aria-pressed="' + (c.filtro === g) + '">' + esc(g === 'todos' ? 'Todos (' + frentes.length + ')' : g === 'vacios' ? 'Vacíos' : g) + '</button>'; }).join('') + '</div>' +
+      '<div class="tarj"><h2>Para reponer</h2><p class="sub chico">Frentes con lugar y stock de ese SKU en pallets en piso. Primero los vacíos y los de categoría A. Se sugiere sacar lo que vence antes.</p>' +
+      (conStock.length ? conStock.map(function (f, n) {
+        var o = f.origen[0];
+        return '<div class="pos btnable" data-ab="' + esc(f.k) + '"><span class="cat ' + f.cat + '"></span><div><b>' + esc(nombre(f.k)) + '</b><div class="sub">' + esc(f.s) + ' · ' + esc(desc(f.s)) + '<br>Sacar de ' + esc(nombre(o.k)) + ' ' + vtoHtml(o.i.v) + '</div></div><div class="n">+' + Math.min(f.falta, totalOrigen(f)) + '<small>' + (f.vacio ? 'vacío' : 'faltan ' + f.falta) + '</small></div></div>';
+      }).join('') : '<p class="vacio">No hay frentes para reponer con stock en piso.</p>') + '</div>' +
+      (sinStock.length ? '<div class="tarj"><h3>Con lugar pero sin stock en piso (' + sinStock.length + ')</h3>' + sinStock.slice(0, 40).map(function (f) { return filaPos(f.k, '<br>Falta ' + esc(f.s) + ' · ' + esc(desc(f.s))); }).join('') + '</div>' : '') +
+      '<button class="btn sec" id="ab-man">Abastecer otro frente a mano</button></div>';
+    $app.innerHTML = h;
+    $app.querySelectorAll('[data-f]').forEach(function (b) { b.onclick = function () { c.filtro = b.dataset.f; render(); }; });
+    $app.querySelectorAll('[data-ab]').forEach(function (el) { el.onclick = function () { hojaAbastecer(frentes.filter(function (f) { return f.k === el.dataset.ab; })[0]); }; });
+    document.getElementById('ab-man').onclick = function () {
+      elegirPosicion('Frente a abastecer', { filtro: function (k) { return esCancha(k); } }, function (k) {
+        var s = skuDeFrente(k);
+        if (s) hojaAbastecer({ k: k, s: s, falta: libre(k), origen: stockSku(s).filter(function (o) { return !esCancha(o.k); }) });
+        else ir('mover', { a: k, tipo: 'abast', volver: 'abastecer' });
+      });
+    };
+  }
+  function totalOrigen(f) { return f.origen.reduce(function (t, o) { return t + (+o.i.p || 0); }, 0); }
+  function hojaAbastecer(f) {
+    var sel = 0;
+    var pintar = function () {
+      var o = f.origen[sel], max = o ? Math.min(+o.i.p, Math.max(1, f.falta)) : 0;
+      abrirHoja('<h2>Abastecer ' + esc(nombre(f.k)) + '</h2><p><b>' + esc(f.s) + '</b> · ' + esc(desc(f.s)) + '<br><span class="sub">Tiene ' + palDe(f.k) + ' de ' + capDe(f.k) + ' pallets</span></p>' +
+        (f.origen.length ? '<p class="sub">Sacar de</p>' + f.origen.map(function (x, n) {
+          return '<div class="pos btnable" data-o="' + n + '" style="' + (n === sel ? 'background:var(--ambar-f);border-radius:10px;padding-inline:6px' : '') + '"><span class="cat ' + catDe(x.k) + '"></span><div><b>' + esc(nombre(x.k)) + '</b><div class="sub">' + vtoHtml(x.i.v) + (n === 0 ? ' sale primero' : '') + '</div></div><div class="n">' + x.i.p + '<small>pallets</small></div></div>';
+        }).join('') +
+          '<label class="campo" style="margin-top:10px">Pallets a llevar<input id="ab-n" type="number" inputmode="numeric" min="1" max="' + o.i.p + '" value="' + max + '"></label>' +
+          '<button class="btn prim" id="ab-ok">Confirmar abastecimiento</button>' : '<p class="vacio">No hay stock de este SKU en pallets en piso.</p>') +
+        '<button class="btn sec" id="ab-x" style="margin-top:8px">Cancelar</button>');
+      $hoja.querySelectorAll('[data-o]').forEach(function (el) { el.onclick = function () { sel = +el.dataset.o; pintar(); }; });
+      $hoja.querySelector('#ab-x').onclick = cerrarHoja;
+      var ok = $hoja.querySelector('#ab-ok');
+      if (ok) ok.onclick = function () {
+        var n = Math.max(1, Math.min(+o.i.p, Math.round(+document.getElementById('ab-n').value || 1)));
+        ok.disabled = true;
+        mover(o.k, f.k, o.i, n, 'abast').then(function () { cerrarHoja(); aviso('Abastecido ' + nombre(f.k) + ' con ' + n + ' pallet' + (n > 1 ? 's' : ''), 'ok'); render(); }, function (x) { aviso(x.message, 'err'); ok.disabled = false; });
+      };
+    };
+    pintar();
+  }
+
+  // ---------- navegación general ----------
+  $app.addEventListener('click', function (e) { var b = e.target.closest('[data-ir]'); if (b) { e.preventDefault(); ir(b.dataset.ir); } });
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});
+  var inicial = location.hash.slice(1);
+  if (inicial && ['mapa', 'buscar', 'ingreso', 'rotacion', 'mover', 'vencimientos', 'inventario', 'abastecer'].indexOf(inicial) >= 0) pantalla = inicial;
+  render();
+  if (fb && fb.sesion()) iniciarDatos();
+})();

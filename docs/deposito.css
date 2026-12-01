@@ -152,3 +152,4 @@ td.n,th.n{text-align:right;white-space:nowrap}
 .seg.cat button[aria-pressed=true]{background:var(--c,#fff);color:#1F2328}
 .capas .seg button{flex:none;padding-inline:10px}
 .ley .sub{display:block}
+a.sync{text-decoration:none}
