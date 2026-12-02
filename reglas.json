@@ -26,7 +26,8 @@
         "comodatos": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" } },
         "ncmanual": { ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'" },
         "avisosAuto": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" } },
-        "checklist": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" } }
+        "checklist": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" } },
+        "checklistCierre": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" } }
       }
     },
 
