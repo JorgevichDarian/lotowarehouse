@@ -24,13 +24,28 @@
         "optimo": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" } },
         "noconcretadas": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" } },
         "comodatos": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" } },
-        "ncmanual": { ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'" }
+        "ncmanual": { ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'" },
+        "avisosAuto": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" } }
       }
     },
 
     "demoras": {
       ".read": "auth != null && root.child('usuarios').child(auth.uid).exists()",
       "$cod": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" }
+    },
+    "pushConfig": {
+      ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'",
+      ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'",
+      "publica": { ".read": true }
+    },
+    "push": {
+      ".read": "auth != null && root.child('usuarios').child(auth.uid).exists()",
+      "$cod": {
+        "$id": {
+          ".write": "(auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador') || (newData.exists() && root.child('seguimiento').child(newData.child('tok').val() + '').child('cod').val() === $cod) || (!newData.exists() && root.child('seguimiento').child(data.child('tok').val() + '').child('cod').val() === $cod)",
+          ".validate": "!newData.exists() || (newData.child('endpoint').isString() && newData.child('endpoint').val().beginsWith('https://') && newData.child('endpoint').val().length < 800 && newData.child('keys').child('p256dh').isString() && newData.child('keys').child('auth').isString())"
+        }
+      }
     },
     "seguimiento": {
       "$token": {
