@@ -60,6 +60,14 @@
         ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()"
       }
     },
+    "horasEntrega": {
+      ".read": "auth != null && root.child('usuarios').child(auth.uid).exists()",
+      "$cod": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" }
+    },
+    "horasEntregaInit": {
+      ".read": "auth != null && root.child('usuarios').child(auth.uid).exists()",
+      ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'"
+    },
     "comprobantes": {
       ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'",
       "$id": {
