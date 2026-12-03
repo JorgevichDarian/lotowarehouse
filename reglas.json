@@ -28,6 +28,7 @@
         "avisosAuto": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" } },
         "checklist": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" } },
         "checklistCierre": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" } },
+        "pagos": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" } },
         "noruteados": {
           "captura": { ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador' && !data.exists()" },
           "gestion": { "$k": { ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'" } }
@@ -57,6 +58,13 @@
       "$token": {
         ".read": "$token.length >= 16",
         ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()"
+      }
+    },
+    "comprobantes": {
+      ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'",
+      "$id": {
+        ".write": "auth != null && root.child('usuarios').child(auth.uid).exists() && !data.exists()",
+        ".validate": "newData.child('datos').isString() && newData.child('datos').val().length < 6000000"
       }
     },
     "adjuntos": {
