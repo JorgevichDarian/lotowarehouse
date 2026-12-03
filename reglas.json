@@ -27,7 +27,11 @@
         "ncmanual": { ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'" },
         "avisosAuto": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" } },
         "checklist": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" } },
-        "checklistCierre": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" } }
+        "checklistCierre": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" } },
+        "noruteados": {
+          "captura": { ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador' && !data.exists()" },
+          "gestion": { "$k": { ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'" } }
+        }
       }
     },
 
