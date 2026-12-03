@@ -63,7 +63,7 @@
     "comprobantes": {
       ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'",
       "$id": {
-        ".write": "auth != null && root.child('usuarios').child(auth.uid).exists() && !data.exists()",
+        ".write": "auth != null && ((root.child('usuarios').child(auth.uid).exists() && !data.exists()) || (root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador' && !newData.exists()))",
         ".validate": "newData.child('datos').isString() && newData.child('datos').val().length < 6000000"
       }
     },
