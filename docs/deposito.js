@@ -71,6 +71,7 @@
   function guardarDia() {
     guardar(claveDia(DIA), { pos: pos, desde: desde });
     var r = calcular(); resumenes[DIA] = { pal: r.pal, cap: r.cap, pos: r.posT, posOc: r.posOc, skus: r.nSkus };
+    if (abcProd) { var ad = adherencia().tot; if (ad.n) { resumenes[DIA].adh = pct(ad.ok, ad.n); resumenes[DIA].abcMes = abcProd.mes; } }
     guardar('ldDepResumen', resumenes);
     subir('patch', 'deposito/resumen', obj(DIA, resumenes[DIA]));
   }
@@ -104,6 +105,78 @@
   function capDe(b, k) { return apilDe(b, k) * (b.prof || 1); }
   function abcDe(k) { var p = k.split('|'), b = layout.bloques[p[0]]; return b && b.abc ? b.abc[p[1]] || '' : ''; }
   function palDe(k) { var p = pos[k]; return p && p.it ? p.it.reduce(function (s, i) { return s + (+i.p || 0); }, 0) : 0; }
+  // ---------- ABC de productos (lo publica el Tablero Depósito: código → clase A/B/C) ----------
+  // p = clase de picking (canchas, ABC por bultos 3 meses); e = clase de estibas (pallets en piso, ABC por pallets 6 meses).
+  var URL_ABC = 'https://firestore.googleapis.com/v1/projects/planificador-logistica-total/databases/(default)/documents/deposito_publico/abc_vigente';
+  var abcProd = leer('ldDepAbcProd', null); // { mes, generado, articulos: { cod: { p, e, f } } }
+  var ADH = { ok: '#2ECC71', subir: '#FF5A5A', bajar: '#F2B33D' };
+  function cargarAbcProd() {
+    var u = new URLSearchParams(location.search).get('abc') || URL_ABC;
+    return fetch(u, { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function (j) {
+      var o = j && j.fields && j.fields.json ? JSON.parse(j.fields.json.stringValue) : j;
+      if (!o || !o.articulos) return;
+      abcProd = { mes: o.mes, generado: o.generado, cortes: o.cortes, periodos: o.periodos, articulos: o.articulos };
+      guardar('ldDepAbcProd', abcProd);
+      if (cfg.color === 'adh') { restilar(); dibujarLeyenda(); }
+      if (vista === 'abc') vistaAbc();
+      if (vista === 'mapa') panel();
+    }).catch(function (e) { if (window.console) console.warn('ABC del tablero:', e.message); });
+  }
+  // clase del producto según dónde está: cancha → picking; piso/rack → estibas. Sin dato = sin movimiento en el período (C).
+  function claseProd(s, b) {
+    if (!abcProd || !s) return '';
+    var a = abcProd.articulos[String(s).trim()] || abcProd.articulos[String(+s)];
+    var cl = a ? (b && b.tipo === 'cancha' ? a.p : a.e) : '';
+    return cl || 'C';
+  }
+  function famProd(s) { var a = abcProd && (abcProd.articulos[String(s).trim()] || abcProd.articulos[String(+s)]); return a ? a.f || '' : ''; }
+  // estado de una posición frente al ABC: vacia | sincat | ok | subir (producto más rápido que la zona) | bajar (más lento)
+  function adhDe(b, k) {
+    var p = pos[k], its = (p && p.it || []).filter(function (i) { return i.s; }), zona = abcDe(k);
+    if (!its.length || !abcProd) return { est: 'vacia', zona: zona, its: [] };
+    var x = its.map(function (i) { return { s: i.s, p: +i.p || 0, cl: claseProd(i.s, b) }; });
+    if (!zona) return { est: 'sincat', zona: '', its: x };
+    var est = x.some(function (i) { return i.cl < zona; }) ? 'subir' : x.some(function (i) { return i.cl > zona; }) ? 'bajar' : 'ok';
+    return { est: est, zona: zona, its: x };
+  }
+  function adherencia() {
+    var r = { tot: { n: 0, ok: 0, subir: 0, bajar: 0, sincat: 0 }, tipo: {}, grupos: {}, mal: [] };
+    if (!abcProd) return r;
+    Object.keys(layout.bloques).forEach(function (id) {
+      var b = layout.bloques[id], tk = b.tipo === 'cancha' ? 'Canchas de picking' : 'Pallets en piso';
+      var t = r.tipo[tk] || (r.tipo[tk] = { n: 0, ok: 0, subir: 0, bajar: 0, sincat: 0 }), g = r.grupos[b.grupo] || (r.grupos[b.grupo] = { n: 0, ok: 0, subir: 0, bajar: 0, sincat: 0, tipo: b.tipo });
+      celdas(b).forEach(function (c) {
+        var a = adhDe(b, c.k); if (a.est === 'vacia') return;
+        [r.tot, t, g].forEach(function (o) { if (a.est === 'sincat') o.sincat++; else { o.n++; o[a.est]++; } });
+        if (a.est === 'subir' || a.est === 'bajar') r.mal.push({ k: c.k, b: b, zona: a.zona, est: a.est, its: a.its });
+      });
+    });
+    return r;
+  }
+  // lugares sugeridos para un producto de clase cl que está en el bloque b: posiciones libres de esa categoría (primero en la misma cancha)
+  function sugerir(b, cl) {
+    if (b.tipo === 'cancha') {   // en las canchas: frente libre o intercambio con un producto más lento, dentro de la misma cancha
+      var op = [];
+      Object.keys(layout.bloques).forEach(function (id) {
+        var x = layout.bloques[id]; if (x.grupo !== b.grupo) return;
+        celdas(x).forEach(function (c) { if (abcDe(c.k) !== cl) return; var a = adhDe(x, c.k);
+          if (a.est === 'vacia') op.push({ k: c.k, t: 'libre', o: 0 });
+          else { var lento = a.its.filter(function (i) { return i.cl > cl; })[0]; if (lento) op.push({ k: c.k, t: 'cambiar con ' + lento.s + ' (' + lento.cl + ')', o: lento.cl === 'C' ? 1 : 2 }); } });
+      });
+      op.sort(function (p, q) { return p.o - q.o || p.k.localeCompare(q.k, 'es', { numeric: true }); });
+      return op.slice(0, 2).map(function (o) { var fc = o.k.split('|')[1].split('-'); return layout.bloques[o.k.split('|')[0]].nombre + ' f' + (+fc[0] + 1) + ' p' + (+fc[1] + 1) + ': ' + o.t; }).join(' · ') || 'no hay frente ' + cl + ' en ' + b.grupo;
+    }
+    var libres = {};
+    Object.keys(layout.bloques).forEach(function (id) {
+      var x = layout.bloques[id]; if ((x.tipo === 'cancha') !== (b.tipo === 'cancha')) return;
+      celdas(x).forEach(function (c) { if (abcDe(c.k) !== cl) return; var lib = capDe(x, c.k) - palDe(c.k); if (lib <= 0) return;
+        var o = libres[id] || (libres[id] = { b: x, lug: 0 }); o.lug += x.tipo === 'cancha' ? (palDe(c.k) ? 0 : 1) : lib; });
+    });
+    return Object.keys(libres).map(function (id) { return libres[id]; }).filter(function (o) { return o.lug > 0; })
+      .sort(function (p, q) { return (q.b.grupo === b.grupo) - (p.b.grupo === b.grupo) || q.lug - p.lug; }).slice(0, 2)
+      .map(function (o) { return o.b.nombre + ' (' + o.lug + (o.b.tipo === 'cancha' ? ' frentes libres' : ' pallets libres') + ')'; }).join(' · ') || 'sin lugar libre de categoría ' + cl;
+  }
+
   function calcular() {
     var r = { cap: 0, pal: 0, posT: 0, posOc: 0, grupos: {}, bloques: {}, abc: {}, skus: {}, nSkus: 0 };
     Object.keys(layout.bloques).forEach(function (id) {
@@ -158,6 +231,7 @@
     var pal = palDe(k), cap = capDe(b, k), p = pos[k], col, fo;
     var cat = abcDe(k);
     if (cfg.color === 'abc') { col = cat ? ABC[cat] : C.vacia; fo = cat ? (pal ? 0.78 : 0.3) : (pal ? 0.35 : 0.06); }
+    else if (cfg.color === 'adh') { var ad = adhDe(b, k); col = ADH[ad.est] || C.vacia; fo = ADH[ad.est] ? 0.8 : ad.est === 'sincat' ? 0.3 : 0.06; }
     else if (cfg.color === 'sku' && p && p.it && p.it.length && p.it[0].s) { col = colorSku(p.it[0].s); fo = 0.75; }
     else if (!pal) { col = C.vacia; fo = 0.08; }
     else { col = pal > cap ? C.exc : pal >= cap ? C.llena : C.parc; fo = 0.6; }
@@ -207,7 +281,10 @@
     });
   }
   function dibujarLeyenda() {
-    var h = cfg.color === 'abc'
+    var h = cfg.color === 'adh'
+      ? (!abcProd ? '<span class="sub" style="color:#FFB35C">Todavía no se pudo leer el ABC del Tablero Depósito.</span>'
+        : '<span><i style="border-color:' + ADH.ok + ';background:' + ADH.ok + '"></i>En su zona</span><span><i style="border-color:' + ADH.subir + ';background:' + ADH.subir + '"></i>Rota más que su zona (acercar)</span><span><i style="border-color:' + ADH.bajar + ';background:' + ADH.bajar + '"></i>Rota menos que su zona</span><span><i style="border-color:' + C.vacia + '"></i>Vacía o sin categoría</span><span class="sub" style="color:#A9AEB6">ABC de ' + esc(mesTxt(abcProd.mes)) + '</span>')
+      : cfg.color === 'abc'
       ? ['A', 'B', 'C'].map(function (k) { return '<span><i style="border-color:' + ABC[k] + ';background:' + ABC[k] + '"></i>Posición ' + k + '</span>'; }).join('') + '<span><i style="border-color:' + C.vacia + '"></i>Sin categoría</span><span class="sub" style="color:#A9AEB6">Relleno fuerte = con pallets</span>'
       : cfg.color === 'sku'
       ? '<span><i style="border-color:#1F6FD1;background:#1F6FD1"></i>Color = SKU principal de la posición</span><span><i style="border-color:' + C.vacia + '"></i>Vacía</span>'
@@ -295,7 +372,7 @@
           return '<div class="item" data-n="' + n + '"><input class="inp" list="dl-skus" placeholder="SKU" value="' + esc(i.s) + '" data-f="s" aria-label="SKU">' +
             '<input class="inp" type="number" min="0" step="1" value="' + (+i.p || 0) + '" data-f="p" aria-label="Pallets">' +
             '<button type="button" class="x" data-quitar="' + n + '" aria-label="Quitar">×</button>' +
-            '<small>' + esc(descSku(i.s)) + (i.v ? ' · vence ' + esc(fdia(i.v)) + '/' + esc(String(i.v).slice(2, 4)) : '') + (i.l ? ' · lote ' + esc(i.l) : '') + '</small></div>';
+            '<small>' + esc(descSku(i.s)) + (i.s && abcProd ? ' · <b>clase ' + claseProd(i.s, b) + '</b>' + (abcDe(sel) && claseProd(i.s, b) !== abcDe(sel) ? ' (posición ' + abcDe(sel) + ')' : '') : '') + (i.v ? ' · vence ' + esc(fdia(i.v)) + '/' + esc(String(i.v).slice(2, 4)) : '') + (i.l ? ' · lote ' + esc(i.l) : '') + '</small></div>';
         }).join('') + '</div>' +
         '<div class="fila-btn"><button type="button" class="btn sec chico" id="p-mas">+ Otro SKU (posición mixta)</button>' +
         '<button type="button" class="btn sec chico" id="p-lleno">Completar a ' + cap + '</button></div>' +
@@ -573,6 +650,77 @@
     document.body.appendChild(a); a.click(); a.remove();
   }
 
+  // ---------- vista ABC (adherencia de las posiciones al ABC de productos, R1.1.5) ----------
+  var MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  function mesTxt(m) { var p = String(m || '').split('-'); return p.length === 2 ? MESES[+p[1] - 1] + ' ' + p[0] : String(m || ''); }
+  var ACC = { subir: 'Acercar', bajar: 'Alejar' };
+  function vistaAbc() {
+    var el = document.getElementById('v-abc');
+    if (!abcProd) { el.innerHTML = '<div><div class="caja-b"><h2>ABC de productos</h2><p class="nota">Todavía no se pudo leer el ABC que publica el Tablero Depósito. Revisá la conexión y recargá la página.</p></div></div>'; return; }
+    var r = adherencia(), t = r.tot;
+    var pTxt = function (o) { return o.n ? pct(o.ok, o.n).toLocaleString('es-AR') + '%' : '–'; };
+    var fila = function (nom, o) { var p = o.n ? pct(o.ok, o.n) : 100;
+      return '<tr><td>' + esc(nom) + '</td><td class="n">' + o.n + '</td><td class="n">' + o.ok + '</td><td class="n">' + o.subir + '</td><td class="n">' + o.bajar + '</td><td class="n">' + o.sincat + '</td><td class="n"><b style="color:' + (p >= 90 ? '#1E8E4E' : p >= 70 ? '#B7791F' : '#C0392B') + '">' + pTxt(o) + '</b></td></tr>'; };
+    var cab = '<thead><tr><th></th><th class="n">Posiciones con categoría</th><th class="n">En su zona</th><th class="n">Acercar</th><th class="n">Alejar</th><th class="n">Ocupadas sin categoría</th><th class="n">Adherencia</th></tr></thead>';
+    r.mal.sort(function (p, q) { return (p.est === q.est ? 0 : p.est === 'subir' ? -1 : 1) || p.k.localeCompare(q.k, 'es', { numeric: true }); });
+    el.innerHTML = '<div>' +
+      '<div class="cifras">' +
+      '<div class="cifra"><b>' + pTxt(t) + '</b><span>adherencia al ABC el ' + esc(fdia(DIA)) + ' (' + t.ok + ' de ' + t.n + ' posiciones)</span></div>' +
+      Object.keys(r.tipo).sort().map(function (k) { var o = r.tipo[k]; return '<div class="cifra"><b>' + pTxt(o) + '</b><span>' + esc(k) + '</span></div>'; }).join('') +
+      '<div class="cifra"><b>' + t.subir + '</b><span>posiciones para acercar (producto más rápido que su zona)</span></div>' +
+      '<div class="cifra"><b>' + t.bajar + '</b><span>posiciones para alejar (producto más lento)</span></div></div>' +
+      '<div class="caja-b"><h2>Adherencia por día</h2><div class="fig" id="hist-adh"></div><p class="nota">Para el seguimiento semanal (R1.1.5): se guarda cada día que se cargan o cambian posiciones.</p></div>' +
+      '<div class="caja-b"><h2>Por cancha / zona</h2><div class="tabla-caja"><table>' + cab + '<tbody>' +
+      Object.keys(r.grupos).sort().map(function (g) { return fila(g, r.grupos[g]); }).join('') + fila('Total', t).replace('<tr>', '<tr style="font-weight:700">') + '</tbody></table></div></div>' +
+      '<div class="caja-b"><div class="herr"><h2 style="margin:0;flex:1">Productos fuera de su zona</h2><button type="button" class="btn sec chico" id="a-csv">Descargar (CSV para Excel)</button></div>' +
+      '<p class="nota">Clase del producto: en canchas, la de picking (bultos, ' + esc((abcProd.periodos && abcProd.periodos.picking || []).length || 3) + ' meses); en pallets en piso, la de estibas (pallets, ' + esc((abcProd.periodos && abcProd.periodos.estibas || []).length || 6) + ' meses). Un código sin movimiento cuenta como C. Tocá la ubicación para verla en el mapa.</p>' +
+      '<div class="tabla-caja"><table><thead><tr><th>Ubicación</th><th>Zona</th><th>SKU</th><th>Descripción</th><th>Clase</th><th>Qué hacer</th><th>Lugar sugerido</th></tr></thead><tbody>' +
+      (r.mal.length ? r.mal.map(function (m) { return m.its.filter(function (i) { return i.cl !== m.zona; }).map(function (i) {
+        var est = i.cl < m.zona ? 'subir' : 'bajar';
+        return '<tr><td><a href="#mapa" data-ir="' + esc(m.k) + '">' + esc(nombreCelda(m.k)) + '</a></td><td>' + esc(m.zona) + '</td><td>' + esc(i.s) + '</td><td>' + esc(descSku(i.s)) + '</td><td><b>' + esc(i.cl) + '</b></td><td style="color:' + ADH[est] + ';font-weight:700">' + ACC[est] + '</td><td>' + esc(sugerir(m.b, i.cl)) + '</td></tr>'; }).join(''); }).join('')
+        : '<tr><td colspan="7" class="sub">Todo en su zona.</td></tr>') +
+      '</tbody></table></div></div>' +
+      '<p class="nota">ABC de ' + esc(mesTxt(abcProd.mes)) + ', publicado por el Tablero Depósito el ' + esc(new Date(abcProd.generado).toLocaleString('es-AR')) + '.</p></div>';
+    el.querySelectorAll('[data-ir]').forEach(function (a) { a.onclick = function (e) { e.preventDefault(); location.hash = 'mapa'; setTimeout(function () { irA(a.dataset.ir); }, 50); }; });
+    document.getElementById('a-csv').onclick = function () { descargarCsvAbc(r); };
+    grafAdh();
+  }
+  function grafAdh() {
+    var caja = document.getElementById('hist-adh'); if (!caja) return;
+    var ad = adherencia().tot; if (ad.n) resumenes[DIA] = Object.assign({}, resumenes[DIA], { adh: pct(ad.ok, ad.n) });
+    var dias = Object.keys(resumenes).filter(function (d) { return resumenes[d].adh != null; }).sort().slice(-60), W = caja.clientWidth, H = caja.clientHeight, pl = 40, pb = 24, pt = 10;
+    if (!W) return;
+    var x = function (i) { return pl + (dias.length < 2 ? (W - pl) / 2 : i * (W - pl - 10) / (dias.length - 1)); };
+    var y = function (v) { return pt + (H - pt - pb) * (1 - v / 100); };
+    var s = '<svg role="img" aria-label="Adherencia al ABC por día">';
+    [0, 25, 50, 75, 100].forEach(function (v) { s += '<line x1="' + pl + '" x2="' + W + '" y1="' + y(v) + '" y2="' + y(v) + '" stroke="#E3E6EB"/><text x="' + (pl - 6) + '" y="' + (y(v) + 4) + '" text-anchor="end" font-size="12" fill="#667085">' + v + '%</text>'; });
+    var pts = dias.map(function (d, i) { return [x(i), y(resumenes[d].adh), d, resumenes[d].adh]; });
+    s += '<polyline fill="none" stroke="#2E9E44" stroke-width="2.5" points="' + pts.map(function (p) { return p[0] + ',' + p[1]; }).join(' ') + '"/>';
+    var paso = Math.ceil(pts.length / Math.max(1, Math.floor(W / 60)));
+    pts.forEach(function (p, i) {
+      s += '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="4" fill="' + (p[2] === DIA ? '#2E9E44' : '#fff') + '" stroke="#2E9E44" stroke-width="2"><title>' + fdia(p[2]) + ': ' + p[3] + '%</title></circle>';
+      if (i % paso === 0 || i === pts.length - 1) s += '<text x="' + p[0] + '" y="' + (H - 6) + '" text-anchor="middle" font-size="12" fill="#667085">' + fdia(p[2]) + '</text>';
+    });
+    caja.innerHTML = s + '</svg>';
+  }
+  window.addEventListener('resize', function () { if (vista === 'abc') grafAdh(); });
+  function descargarCsvAbc(r) {
+    var filas = [['Día', 'ABC de', 'Cancha/grupo', 'Bloque', 'Fila', 'Posición', 'Categoría de la posición', 'SKU', 'Descripción', 'Producto (familia)', 'Clase del producto', 'Pallets', 'Estado', 'Lugar sugerido']];
+    Object.keys(layout.bloques).forEach(function (id) {
+      var b = layout.bloques[id];
+      celdas(b).forEach(function (c) {
+        var a = adhDe(b, c.k); if (a.est === 'vacia') return;
+        a.its.forEach(function (i) {
+          var est = !a.zona ? 'Sin categoría' : i.cl === a.zona ? 'En su zona' : i.cl < a.zona ? 'Acercar' : 'Alejar';
+          filas.push([DIA, abcProd.mes, b.grupo, b.nombre, c.f + 1, c.c + 1, a.zona, i.s, descSku(i.s), famProd(i.s), i.cl, i.p, est, a.zona && i.cl !== a.zona ? sugerir(b, i.cl) : '']);
+        });
+      });
+    });
+    var csv = '\ufeff' + filas.map(function (f) { return f.map(function (v) { v = String(v); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(';'); }).join('\n');
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = 'lotowarehouse-adherencia-abc-' + DIA + '.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+
   // ---------- vista SKUs ----------
   function vistaSkus() {
     var el = document.getElementById('v-skus'), ks = Object.keys(skus).sort(function (a, b) { return (skus[a].a || 0) - (skus[b].a || 0) || a - b; });
@@ -758,16 +906,18 @@
   // ---------- vistas y controles ----------
   var vista = 'mapa';
   function irVista(v) {
-    if (['mapa', 'ocupacion', 'skus', 'usuarios'].indexOf(v) < 0 || (v === 'usuarios' && !(fb && fb.sesion() && puede('usuarios')))) v = 'mapa';
+    if (['mapa', 'ocupacion', 'abc', 'skus', 'usuarios'].indexOf(v) < 0 || (v === 'usuarios' && !(fb && fb.sesion() && puede('usuarios')))) v = 'mapa';
     vista = v;
     document.querySelectorAll('nav.tabs a').forEach(function (a) { a.classList.toggle('act', a.dataset.v === v); });
     document.getElementById('v-mapa').hidden = v !== 'mapa';
     document.getElementById('v-ocupacion').hidden = v !== 'ocupacion';
     document.getElementById('v-skus').hidden = v !== 'skus';
+    document.getElementById('v-abc').hidden = v !== 'abc';
     document.getElementById('v-usuarios').hidden = v !== 'usuarios';
     if (v === 'mapa') { mapa.invalidateSize(); panel(); restilar(); }
     if (v === 'ocupacion') vistaOcupacion();
     if (v === 'skus') vistaSkus();
+    if (v === 'abc') vistaAbc();
     if (v === 'usuarios') vistaUsuarios();
   }
 
@@ -883,4 +1033,5 @@
   }).catch(function () {});
   irVista(location.hash.slice(1) || 'mapa');
   aplicarPermisos();
+  cargarAbcProd();
 })();
