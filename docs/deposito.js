@@ -32,9 +32,17 @@
   var layout = leer('ldDepLayout', null) || copia(SEM);
   delete layout.pos; delete layout.dia;
   function sumarAbcSemilla() {
-    if (layout.abcV) return false;
-    Object.keys(layout.bloques).forEach(function (id) { var s = SEM.bloques[id]; if (s && s.abc && !layout.bloques[id].abc) layout.bloques[id].abc = copia(s.abc); });
-    layout.abcV = 1; return true;
+    var cambio = false;
+    if (!layout.abcV) {
+      Object.keys(layout.bloques).forEach(function (id) { var s = SEM.bloques[id]; if (s && s.abc && !layout.bloques[id].abc) layout.bloques[id].abc = copia(s.abc); });
+      layout.abcV = 1; cambio = true;
+    }
+    // bloques que se sumaron a la semilla después (alero de litro y lata, litro C, rack lateral): se agregan una sola vez
+    if ((layout.bloquesV || 1) < (SEM.bloquesV || 1)) {
+      Object.keys(SEM.bloques).forEach(function (id) { if (!layout.bloques[id]) layout.bloques[id] = copia(SEM.bloques[id]); });
+      layout.bloquesV = SEM.bloquesV; cambio = true;
+    }
+    return cambio;
   }
   var abcNuevo = sumarAbcSemilla();
   var skus = leer('ldDepSkus', {}); // { cod: { d: descripción } }
@@ -177,6 +185,92 @@
       .map(function (o) { return o.b.nombre + ' (' + o.lug + (o.b.tipo === 'cancha' ? ' frentes libres' : ' pallets libres') + ')'; }).join(' · ') || 'sin lugar libre de categoría ' + cl;
   }
 
+  // ---------- plan sugerido: qué SKU debería ir en cada posición ----------
+  // Canchas: dentro de cada cancha se reacomodan los mismos SKUs (cada frente con lo que tiene hoy); los más rápidos
+  // de picking van a los frentes A y, entre iguales, a los más cerca de la reposición (que entra por la derecha).
+  // Almacenamiento: cada familia recibe lugares según el % de pallets que mueve (estibas) y, en orden de ranking,
+  // toma las posiciones con menos recorrido de autoelevador: desde el alero de carga y descarga hasta la posición
+  // y de ahí a la punta derecha de cada cancha (pesada por lo que se pickea en esa cancha).
+  // Los bloques con uso (alero de litro / pulmón de lata) solo reciben ese tipo de producto.
+  var MUELLE = { x: 31, y: -12 };
+  function datoAbc(s) { return abcProd && s ? abcProd.articulos[String(s).trim()] || abcProd.articulos[String(+s)] || null : null; }
+  function usoDe(f) { f = String(f || '').toUpperCase(); return /LATA/.test(f) ? 'lata' : /(^|\D)(1000|970|975)(\D|$)|\b1 ?L(T|TS)?\b/.test(f) ? 'litro' : ''; }
+  function plan() {
+    if (!abcProd) return null;
+    var res = {}, canchas = {}, centro = function (b, c) { return { x: b.x + (c.c + 0.5) * b.cw, y: b.y + (c.f + 0.5) * b.ch }; };
+    var orden = { A: 0, B: 1, C: 2 };
+    Object.keys(layout.bloques).forEach(function (id) {
+      var b = layout.bloques[id]; if (b.tipo !== 'cancha') return;
+      var g = canchas[b.grupo] || (canchas[b.grupo] = { fr: [], uds: [], xmax: -1e9, ys: 0, n: 0, peso: 0 });
+      g.xmax = Math.max(g.xmax, b.x + b.cols * b.cw);
+      celdas(b).forEach(function (c) {
+        var m = centro(b, c); g.ys += m.y; g.n++;
+        g.fr.push({ k: c.k, x: m.x, cat: abcDe(c.k) });
+        var its = (pos[c.k] && pos[c.k].it || []).filter(function (i) { return i.s; });
+        if (its.length) {
+          var r = 1e9, w = 0, f = '', cl = '';
+          its.forEach(function (i) { var a = datoAbc(i.s); if (a && a.pr && a.pr < r) { r = a.pr; f = a.f; cl = a.p; } if (a && a.pw) w = Math.max(w, a.pw); });
+          g.uds.push({ cods: its.map(function (i) { return i.s; }), r: r, f: f, cl: cl || 'C', w: w });
+        }
+      });
+    });
+    Object.keys(canchas).forEach(function (gn) {
+      var g = canchas[gn];
+      g.fr.sort(function (p, q) { return (p.cat in orden ? orden[p.cat] : 3) - (q.cat in orden ? orden[q.cat] : 3) || q.x - p.x; });
+      g.uds.sort(function (p, q) { return p.r - q.r; });
+      var vistos = {}; g.uds.forEach(function (u) { if (!vistos[u.f || u.cods[0]]) { vistos[u.f || u.cods[0]] = 1; g.peso += u.w; } });
+      g.uds.forEach(function (u, i) { if (g.fr[i]) res[g.fr[i].k] = { cods: u.cods, f: u.f, cl: u.cl, tipo: 'cancha' }; });
+    });
+    // puntos de reposición: punta derecha de cada cancha, pesada por lo que se pickea ahí
+    var rep = Object.keys(canchas).map(function (gn) { var g = canchas[gn]; return { x: g.xmax, y: g.ys / Math.max(1, g.n), w: g.peso || 1 }; });
+    var wTot = rep.reduce(function (t, r) { return t + r.w; }, 0) || 1;
+    var lugares = [];
+    Object.keys(layout.bloques).forEach(function (id) {
+      var b = layout.bloques[id]; if (b.tipo === 'cancha') return;
+      celdas(b).forEach(function (c) {
+        var m = centro(b, c), d = Math.abs(m.x - MUELLE.x) + Math.abs(m.y - MUELLE.y);
+        rep.forEach(function (r) { d += (Math.abs(m.x - r.x) + Math.abs(m.y - r.y)) * r.w / wTot; });
+        lugares.push({ k: c.k, d: d, uso: b.uso || '', bl: id, f: c.f, c: c.c });
+      });
+    });
+    lugares.sort(function (p, q) { return p.d - q.d; });
+    var fams = {};
+    Object.keys(abcProd.articulos).forEach(function (cod) {
+      var a = abcProd.articulos[cod]; if (!a.e) return;
+      var f = fams[a.f] || (fams[a.f] = { f: a.f, cods: [], cl: a.e, r: a.er || 1e9, w: a.ew || 0, uso: usoDe(a.f) });
+      f.cods.push(cod);
+    });
+    var lista = Object.keys(fams).map(function (k) { return fams[k]; }).sort(function (p, q) { return p.r - q.r; });
+    var N = lugares.length, wSum = lista.reduce(function (t, f) { return t + f.w; }, 0) || 1, usados = 0;
+    lista.forEach(function (f) { f.q = Math.max(1, Math.round(f.w / wSum * N)); });
+    var tot = function () { return lista.reduce(function (t, f) { return t + f.q; }, 0); };
+    while (tot() > N) { var mx = lista.reduce(function (m, f) { return f.q > m.q ? f : m; }, lista[0]); if (mx.q <= 1) break; mx.q--; }
+    var libre = lugares.slice();
+    lista.forEach(function (f) {
+      for (var i = 0, n = 0; i < libre.length && n < f.q; ) {
+        var l = libre[i];
+        if (!l.uso || l.uso === f.uso) { res[l.k] = { cods: f.cods.slice(0, 3), f: f.f, cl: f.cl, tipo: 'alm' }; libre.splice(i, 1); n++; usados++; }
+        else i++;
+      }
+    });
+    return res;
+  }
+  var planVista = null; // el plan que se está pintando (modo de color "Plan sugerido")
+  function sugTxt(x) { return x ? x.cods.join(' / ') + (x.f ? ' — ' + x.f : '') + ' (clase ' + x.cl + ')' : 'sin sugerencia'; }
+  function cargarPlanilla() {
+    var n = 0, asig = {};
+    Object.keys(SEM.pos || {}).forEach(function (k) {
+      var b = layout.bloques[k.split('|')[0]]; if (!b || b.tipo !== 'cancha') return;
+      var p = pos[k]; if (p && p.it && p.it.some(function (i) { return i.s; })) return;
+      pos[k] = { it: SEM.pos[k].it.map(function (i) { return { s: i.s, p: 0 }; }) }; if (p && p.ap) pos[k].ap = p.ap;
+      pendientes[k] = 1; asig[k.replace('|', '~')] = SEM.pos[k].it[0].s; n++;
+    });
+    if (!n) { aviso('Las canchas ya tienen SKU en todos los frentes de la planilla.'); return; }
+    var s0 = sel; sel = null; cambio(); sel = s0;
+    subir('patch', 'deposito/asig', asig);
+    aviso('Se pusieron ' + n + ' frentes de cancha con el SKU de la planilla (con 0 pallets: completá los pallets si querés).');
+  }
+
   function calcular() {
     var r = { cap: 0, pal: 0, posT: 0, posOc: 0, grupos: {}, bloques: {}, abc: {}, skus: {}, nSkus: 0 };
     Object.keys(layout.bloques).forEach(function (id) {
@@ -231,6 +325,7 @@
     var pal = palDe(k), cap = capDe(b, k), p = pos[k], col, fo;
     var cat = abcDe(k);
     if (cfg.color === 'abc') { col = cat ? ABC[cat] : C.vacia; fo = cat ? (pal ? 0.78 : 0.3) : (pal ? 0.35 : 0.06); }
+    else if (cfg.color === 'sug') { var sg = planVista && planVista[k]; col = sg ? colorSku(sg.f || sg.cods[0]) : C.vacia; fo = sg ? 0.75 : 0.06; }
     else if (cfg.color === 'adh') { var ad = adhDe(b, k); col = ADH[ad.est] || C.vacia; fo = ADH[ad.est] ? 0.8 : ad.est === 'sincat' ? 0.3 : 0.06; }
     else if (cfg.color === 'sku' && p && p.it && p.it.length && p.it[0].s) { col = colorSku(p.it[0].s); fo = 0.75; }
     else if (!pal) { col = C.vacia; fo = 0.08; }
@@ -245,6 +340,7 @@
   }
   function dibujar() {
     capaCeldas.clearLayers(); poligonos = {};
+    planVista = cfg.color === 'sug' ? plan() : null;
     Object.keys(layout.bloques).forEach(function (id) {
       var b = layout.bloques[id];
       for (var f = 0; f < b.filas; f++) for (var c = 0; c < b.cols; c++) {
@@ -258,6 +354,7 @@
     dibujarEtiquetas(); dibujarManijas(); dibujarKpis();
   }
   function restilar() {
+    planVista = cfg.color === 'sug' ? plan() : null;
     Object.keys(poligonos).forEach(function (k) { poligonos[k].setStyle(estilo(layout.bloques[k.split('|')[0]], k)); });
     dibujarEtiquetas(); dibujarKpis();
   }
@@ -272,16 +369,20 @@
       }
       if (z < 21) return;
       celdas(b).forEach(function (x) {
-        var p = pos[x.k]; if (!p || !p.it || !p.it.length) return;
+        var p = pos[x.k], sg = cfg.color === 'sug' && planVista ? planVista[x.k] : null;
+        if (!sg && (cfg.color === 'sug' || !p || !p.it || !p.it.length)) return;
         var ll = aLL(b.x + (x.c + 0.5) * b.cw, b.y + (x.f + 0.5) * b.ch);
         if (!bnd.contains(ll)) return;
-        var t = p.it.map(function (i) { return i.s; }).join('/');
+        var t = sg ? sg.cods[0] : p.it.map(function (i) { return i.s; }).join('/');
         L.tooltip({ permanent: true, direction: 'center', className: 'etq', interactive: false }).setLatLng(ll).setContent(esc(t)).addTo(capaEtq);
       });
     });
   }
   function dibujarLeyenda() {
-    var h = cfg.color === 'adh'
+    var h = cfg.color === 'sug'
+      ? (!abcProd ? '<span class="sub" style="color:#FFB35C">Todavía no se pudo leer el ABC del Tablero Depósito.</span>'
+        : '<span><i style="border-color:#1F6FD1;background:#1F6FD1"></i>Color = producto sugerido para la posición</span><span class="sub" style="color:#A9AEB6">Acercá el mapa para ver el código sugerido · tocá una posición para ver hoy vs. sugerido</span>')
+      : cfg.color === 'adh'
       ? (!abcProd ? '<span class="sub" style="color:#FFB35C">Todavía no se pudo leer el ABC del Tablero Depósito.</span>'
         : '<span><i style="border-color:' + ADH.ok + ';background:' + ADH.ok + '"></i>En su zona</span><span><i style="border-color:' + ADH.subir + ';background:' + ADH.subir + '"></i>Rota más que su zona (acercar)</span><span><i style="border-color:' + ADH.bajar + ';background:' + ADH.bajar + '"></i>Rota menos que su zona</span><span><i style="border-color:' + C.vacia + '"></i>Vacía o sin categoría</span><span class="sub" style="color:#A9AEB6">ABC de ' + esc(mesTxt(abcProd.mes)) + '</span>')
       : cfg.color === 'abc'
@@ -379,8 +480,12 @@
         '<div class="fila-btn"><button type="button" class="btn sec chico" id="p-fila">Copiar a toda la fila</button><button type="button" class="btn sec chico" id="p-col">Copiar a toda la columna</button>' +
         '<button type="button" class="btn malo chico" id="p-vaciar">Vaciar</button></div>' +
         '<p class="nota">Cada cambio se guarda solo. Al poner un SKU nuevo se completa la capacidad; corregí los pallets si no está llena.</p></div>';
+      if (abcProd) { var sg = (planVista || plan() || {})[sel];
+        h += '<div class="tarj"><h3>Sugerencia para esta posición</h3><p><b>' + esc(sugTxt(sg)) + '</b></p>' +
+          '<p class="nota">' + (b.tipo === 'cancha' ? 'Reacomoda los SKU que ya están en esta cancha: los más rápidos de picking a los frentes A y a los más cercanos a la reposición (derecha).' : 'Lugares por familia según el % de pallets que mueve; los más rápidos, en las posiciones con menos recorrido desde el alero y hacia las canchas.') + '</p></div>'; }
     } else {
-      h += '<div class="tarj"><h2>Posiciones</h2><p>Tocá un cuadrito del mapa para cargar SKU, pallets y apilabilidad. Acercá el mapa para ver los códigos.</p></div>';
+      h += '<div class="tarj"><h2>Posiciones</h2><p>Tocá un cuadrito del mapa para cargar SKU, pallets y apilabilidad. Acercá el mapa para ver los códigos.</p>' +
+        (puede('editar') ? '<div class="fila-btn"><button type="button" class="btn sec chico" id="p-planilla">Poner en las canchas los SKU de la planilla</button></div><p class="nota">Completa los frentes de cancha vacíos del ' + esc(fdia(DIA)) + ' con el SKU del layout (noviembre 2026), con 0 pallets. No toca los que ya tienen SKU.</p>' : '') + '</div>';
     }
     var r = calcular();
     h += '<div class="tarj"><h3>Buscar SKU</h3><input class="inp" id="p-busca" list="dl-skus" placeholder="Código de SKU" value="' + esc(busca) + '">';
@@ -392,6 +497,7 @@
     }
     h += '</div>';
     $panel.innerHTML = h + datalist();
+    var bp = document.getElementById('p-planilla'); if (bp) bp.onclick = cargarPlanilla;
     var b2 = document.getElementById('p-busca');
     b2.onchange = function () { busca = b2.value.trim(); panelPos(); restilar(); };
     $panel.querySelectorAll('[data-ir]').forEach(function (x) { x.onclick = function () { irA(x.dataset.ir); }; });
@@ -672,7 +778,7 @@
       '<div class="caja-b"><h2>Adherencia por día</h2><div class="fig" id="hist-adh"></div><p class="nota">Para el seguimiento semanal (R1.1.5): se guarda cada día que se cargan o cambian posiciones.</p></div>' +
       '<div class="caja-b"><h2>Por cancha / zona</h2><div class="tabla-caja"><table>' + cab + '<tbody>' +
       Object.keys(r.grupos).sort().map(function (g) { return fila(g, r.grupos[g]); }).join('') + fila('Total', t).replace('<tr>', '<tr style="font-weight:700">') + '</tbody></table></div></div>' +
-      '<div class="caja-b"><div class="herr"><h2 style="margin:0;flex:1">Productos fuera de su zona</h2><button type="button" class="btn sec chico" id="a-csv">Descargar (CSV para Excel)</button></div>' +
+      '<div class="caja-b"><div class="herr"><h2 style="margin:0;flex:1">Productos fuera de su zona</h2><button type="button" class="btn sec chico" id="a-plan">Plan sugerido (CSV)</button><button type="button" class="btn sec chico" id="a-csv">Descargar (CSV para Excel)</button></div>' +
       '<p class="nota">Clase del producto: en canchas, la de picking (bultos, ' + esc((abcProd.periodos && abcProd.periodos.picking || []).length || 3) + ' meses); en pallets en piso, la de estibas (pallets, ' + esc((abcProd.periodos && abcProd.periodos.estibas || []).length || 6) + ' meses). Un código sin movimiento cuenta como C. Tocá la ubicación para verla en el mapa.</p>' +
       '<div class="tabla-caja"><table><thead><tr><th>Ubicación</th><th>Zona</th><th>SKU</th><th>Descripción</th><th>Clase</th><th>Qué hacer</th><th>Lugar sugerido</th></tr></thead><tbody>' +
       (r.mal.length ? r.mal.map(function (m) { return m.its.filter(function (i) { return i.cl !== m.zona; }).map(function (i) {
@@ -683,6 +789,7 @@
       '<p class="nota">ABC de ' + esc(mesTxt(abcProd.mes)) + ', publicado por el Tablero Depósito el ' + esc(new Date(abcProd.generado).toLocaleString('es-AR')) + '.</p></div>';
     el.querySelectorAll('[data-ir]').forEach(function (a) { a.onclick = function (e) { e.preventDefault(); location.hash = 'mapa'; setTimeout(function () { irA(a.dataset.ir); }, 50); }; });
     document.getElementById('a-csv').onclick = function () { descargarCsvAbc(r); };
+    document.getElementById('a-plan').onclick = descargarPlan;
     grafAdh();
   }
   function grafAdh() {
@@ -704,6 +811,20 @@
     caja.innerHTML = s + '</svg>';
   }
   window.addEventListener('resize', function () { if (vista === 'abc') grafAdh(); });
+  function descargarPlan() {
+    var pl = plan() || {}, filas = [['Día', 'ABC de', 'Cancha/grupo', 'Bloque', 'Fila', 'Posición', 'Categoría', 'SKU hoy', 'Descripción hoy', 'SKU sugerido', 'Producto sugerido', 'Clase', '¿Cambia?']];
+    Object.keys(layout.bloques).forEach(function (id) {
+      var b = layout.bloques[id];
+      celdas(b).forEach(function (c) {
+        var hoy = (pos[c.k] && pos[c.k].it || []).filter(function (i) { return i.s; }).map(function (i) { return i.s; }), sg = pl[c.k];
+        var cambia = sg ? !sg.cods.some(function (x) { return hoy.indexOf(x) >= 0; }) : hoy.length > 0;
+        filas.push([DIA, abcProd ? abcProd.mes : '', b.grupo, b.nombre, c.f + 1, c.c + 1, abcDe(c.k), hoy.join(' / '), hoy.map(descSku).join(' / '), sg ? sg.cods.join(' / ') : '', sg ? sg.f : '', sg ? sg.cl : '', cambia ? 'Sí' : 'No']);
+      });
+    });
+    var csv = '\ufeff' + filas.map(function (f) { return f.map(function (v) { v = String(v); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(';'); }).join('\n');
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = 'lotowarehouse-plan-sugerido-' + DIA + '.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+  }
   function descargarCsvAbc(r) {
     var filas = [['Día', 'ABC de', 'Cancha/grupo', 'Bloque', 'Fila', 'Posición', 'Categoría de la posición', 'SKU', 'Descripción', 'Producto (familia)', 'Clase del producto', 'Pallets', 'Estado', 'Lugar sugerido']];
     Object.keys(layout.bloques).forEach(function (id) {
