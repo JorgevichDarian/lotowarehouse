@@ -160,3 +160,4 @@ button,input,select{font:inherit;color:inherit}
 .scan-pie{justify-content:center}
 .scan-marco{position:absolute;left:50%;top:50%;width:64vmin;height:64vmin;transform:translate(-50%,-50%);border:3px solid #F07F1D;border-radius:14px;box-shadow:0 0 0 100vmax rgba(0,0,0,.35);pointer-events:none}
 .alerta{background:#FFF1D6;border:1px solid #F2B33D;color:#5C3D00;border-radius:10px;padding:10px 12px;margin:8px 0;font-size:14px}
+.pend{border-top:1px solid var(--linea);padding:10px 0}.pend:first-child{border-top:0;padding-top:0}
