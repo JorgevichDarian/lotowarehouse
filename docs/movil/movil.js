@@ -451,6 +451,117 @@
   fetch('https://firestore.googleapis.com/v1/projects/planificador-logistica-total/databases/(default)/documents/deposito_publico/abc_vigente', { cache: 'no-store' })
     .then(function (r) { return r.ok ? r.json() : null; }).then(function (j) { if (j && j.fields && j.fields.json) { abcPub = JSON.parse(j.fields.json.stringValue); guardar('ldDepAbcProd', { mes: abcPub.mes, generado: abcPub.generado, articulos: abcPub.articulos }); } }).catch(function () {});
 
+  // ---------- Ingreso con frentes de estiba (lo mismo que Recepción en la web) ----------
+  // Registrar la estiba e imprimir los frentes NO suma stock: cada pallet entra al depósito cuando se escanea su frente
+  // y la posición donde queda. Hasta entonces figura en "Pendientes de ubicar".
+  var QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
+  var recDef = leer('ldDepRecMov', { planta: 'QUILMES' });
+  function maestroDe(s) { var m = maestro && maestro.sku && maestro.sku[String(s)]; return m ? { neg: m[0], bp: m[1], ap: m[2], pi: m[3], bpiso: m[4], kg: m[5], vu: m[6], bd: m[7] } : null; }
+  function bultosPallet(s) { var m = maestroDe(s); return (m && m.bp) || (skus[s] && +skus[s].bp) || 0; }
+  function fLarga(d) { if (!d) return '–'; var p = d.split('-'), m = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic']; return +p[2] + '-' + m[+p[1] - 1] + '-' + p[0].slice(2); }
+  function semanaIso(d) { var x = new Date(d + 'T12:00:00'), dia = (x.getDay() + 6) % 7; x.setDate(x.getDate() - dia + 3); var p = new Date(x.getFullYear(), 0, 4); return 1 + Math.round(((x - p) / 864e5 - 3 + (p.getDay() + 6) % 7) / 7); }
+  function registrarEstibaMov(c) {
+    var n = Math.max(1, Math.round(+c.n || 0)), m = maestroDe(c.sku), id = 'E' + Date.now().toString(36).toUpperCase(), sug = [];
+    repartir(c.sku, n).forEach(function (d) { for (var i = 0; i < d.n; i++) sug.push(d.k); });
+    var e = { id: id, s: c.sku, d: desc(c.sku), v: c.v || '', l: c.l || '', n: n, b: +c.b || bultosPallet(c.sku) * n || 0, remito: c.r || '',
+      planta: c.planta || '', tr: c.tr || '', chofer: c.chofer || '', verif: c.verif || '', recib: c.recib || '',
+      t: Date.now(), dia: HOY, u: usuario(), bloq: bloqueoDe(c.sku, c.v), cl: claseEst(c.sku),
+      neg: m ? m.neg : '', ap: m ? m.ap : '', bp: bultosPallet(c.sku) || '', pi: m ? m.pi : '', bpiso: m ? m.bpiso : '', kg: m ? m.kg : '',
+      cond: maestro && maestro.cond ? maestro.cond[c.sku] || '' : '', sug: sug.map(aFb) };
+    fb.encolar('put', 'deposito/estibas/' + id, e);
+    estibasLoc[id] = copia(e);
+    recDef = { planta: c.planta || '', verif: c.verif || '', recib: c.recib || '' }; guardar('ldDepRecMov', recDef);
+    imprimirFrentesMov(e);
+    return e;
+  }
+  var CSS_FRENTE = '@page{size:A4 portrait;margin:6mm}*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#000}' +
+    '.hoja{height:284mm;display:flex;flex-direction:column;justify-content:space-between;page-break-after:always}.hoja:last-child{page-break-after:auto}' +
+    '.fr{height:139mm;border:2px solid #000;display:grid;grid-template-columns:38mm 1fr 44mm;grid-template-rows:9mm 16mm 1fr;font-size:3.2mm}' +
+    '.corte{border-top:1px dashed #888;height:0}.top{grid-column:1/4;display:flex;border-bottom:1px solid #000}.top div{padding:1mm 2mm;border-right:1px solid #000;display:flex;flex-direction:column;justify-content:center}.top div:last-child{border:0;margin-left:auto}' +
+    '.top b{font-size:4mm}.prod{grid-column:2/4;background:#000;color:#fff;font-weight:700;font-size:7.5mm;display:flex;align-items:center;padding:0 3mm;overflow:hidden;white-space:nowrap}' +
+    '.izq{grid-row:2/4;border-right:1px solid #000;padding:1.5mm;display:flex;flex-direction:column;gap:1.4mm}.izq .k{font-size:2.6mm;font-weight:700;text-decoration:underline}.izq .v{border:1px solid #000;text-align:center;font-weight:700;font-size:4.5mm;padding:.4mm}' +
+    '.cen{display:grid;grid-template-rows:auto auto auto 1fr;border-right:1px solid #000}.fila{display:flex;align-items:center;border-bottom:1px solid #000;min-height:18mm}.fila .et{width:24mm;font-weight:700;font-size:4.2mm;padding-left:2mm}' +
+    '.fila .gr{flex:1;background:#000;color:#fff;font-weight:700;font-size:14mm;text-align:center;line-height:1.05}.fila .gr.blanco{background:#fff;color:#000}' +
+    '.der{display:flex;flex-direction:column}.der .c{border-bottom:1px solid #000;padding:1.2mm 2mm}.der .c b{display:block;font-size:5mm}.der .c small{font-size:2.6mm;font-weight:700;text-decoration:underline}' +
+    '.alm{font-size:16mm!important;text-align:center}.qr{flex:1;display:flex;align-items:center;justify-content:center;padding:1.5mm}.qr svg{width:36mm;height:36mm}' +
+    '.pie{padding:1.2mm 2mm;font-size:3.1mm}.pie .sug{font-size:4.2mm;font-weight:700}.pie .cond{background:#FFF3B0;padding:1mm;margin-top:1mm}.bloqueado{background:#C00!important;color:#fff!important}';
+  function frenteHtml(e, i, svg) {
+    var sk = e.sug && e.sug[i - 1] ? deFb(e.sug[i - 1]) : '', sug = sk && existe(sk) ? nombre(sk) : '';
+    var dB = e.bloq ? diasHasta(e.bloq) : null;
+    return '<div class="fr">' +
+      '<div class="top"><div><small>FRENTE DE ESTIBA</small><b>' + esc(e.neg || '') + '</b></div><div><small>INGRESO AL CD</small><b>' + esc(new Date(e.t).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' })) + '</b></div>' +
+      '<div><small>PL. ORIGEN</small><b>' + esc(e.planta || '–') + '</b></div><div><small>VERIFICÓ</small><b>' + esc(e.verif || '') + '</b></div><div><small>ESTIBA</small><b>' + esc(e.id) + '</b></div></div>' +
+      '<div class="izq"><div class="k">PALLET</div><div class="v" style="font-size:7mm">' + i + '/' + e.n + '</div><div class="k">APILABILIDAD</div><div class="v">' + esc(e.ap || '–') + '</div>' +
+      '<div class="k">BUL X PALLET</div><div class="v">' + esc(e.bp || '–') + '</div><div class="k">PISOS</div><div class="v">' + esc(e.pi || '–') + '</div><div class="k">BUL X PISO</div><div class="v">' + esc(e.bpiso || '–') + '</div>' +
+      '<div class="k">PESO</div><div class="v">' + (e.kg ? esc(Number(e.kg).toLocaleString('es-AR')) + ' kg' : '–') + '</div><div class="k">RECIBIÓ</div><div class="v" style="font-size:3.4mm">' + esc(e.recib || '') + '</div></div>' +
+      '<div class="prod">' + esc(e.d || '') + '</div>' +
+      '<div class="cen"><div class="fila"><span class="et">SKU</span><span class="gr">' + esc(e.s) + '</span></div>' +
+      '<div class="fila"><span class="et">VTO</span><span class="gr">' + esc(fLarga(e.v)) + '</span></div>' +
+      '<div class="fila"><span class="et">BLOQUEO</span><span class="gr' + (dB != null && dB < 0 ? ' bloqueado' : ' blanco') + '">' + esc(e.bloq ? fLarga(e.bloq) : '–') + '</span></div>' +
+      '<div class="pie">' + (sug ? 'Posición sugerida: <span class="sug">' + esc(sug) + '</span>' : 'Posición: a definir') + (e.l ? ' · Lote ' + esc(e.l) : '') + (e.tr ? ' · TR ' + esc(e.tr) : '') + (e.chofer ? ' · Chofer ' + esc(e.chofer) : '') +
+      (e.cond ? '<div class="cond">' + esc(e.cond) + '</div>' : '') + '</div></div>' +
+      '<div class="der"><div class="c"><small>BULTOS</small><b>' + esc(e.b || '–') + '</b></div><div class="c"><small>SEMANA BLOQUEO</small><b>' + (e.bloq ? semanaIso(e.bloq) : '–') + '</b></div>' +
+      '<div class="c"><small>ALMACENAMIENTO</small><b class="alm">' + esc(e.cl || '–') + '</b></div><div class="qr">' + (svg || '') + '</div></div></div>';
+  }
+  function imprimirFrentesMov(e, soloFaltan) {
+    var w = window.open('', '_blank');
+    if (!w) { aviso('El navegador bloqueó la hoja para imprimir: permití ventanas emergentes.', 'err'); return; }
+    w.document.write('<p style="font-family:sans-serif">Armando los frentes…</p>');
+    var armar = function () {
+      var cuerpo = '';
+      for (var i = 1; i <= e.n; i++) {
+        if (soloFaltan && e.ing && e.ing[i]) continue;
+        var q = window.qrcode(0, 'M'); q.addData(['LTW1', 'E', e.id, i, e.n, e.s, e.v || '', e.l || ''].join('|')); q.make();
+        var svg = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true }), f = frenteHtml(e, i, svg);
+        cuerpo += '<div class="hoja">' + f + '<div class="corte"></div>' + f + '</div>';
+      }
+      w.document.open();
+      w.document.write('<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Frentes ' + esc(e.s) + ' ' + esc(e.id) + '</title><style>' + CSS_FRENTE + '</style></head><body>' + cuerpo +
+        '<script>setTimeout(function(){window.print();},400);<\/script></body></html>');
+      w.document.close();
+    };
+    if (window.qrcode) return armar();
+    var sc = document.createElement('script'); sc.src = QR_LIB; sc.onload = armar;
+    sc.onerror = function () { w.close(); aviso('Sin internet para armar los QR. Probá de nuevo con señal.', 'err'); };
+    document.head.appendChild(sc);
+  }
+  // estibas de los últimos 15 días con pallets que todavía no se escanearon en una posición
+  function estibasPendientes(cb) {
+    var base = fb && fb.sesion() ? fb.get('deposito/estibas', '&shallow=true') : Promise.resolve({});
+    base.then(function (ids) {
+      ids = Object.keys(ids || {}).filter(function (id) { return Date.now() - parseInt(id.slice(1), 36) < 15 * 864e5; })
+        .sort(function (a, b) { return parseInt(b.slice(1), 36) - parseInt(a.slice(1), 36); }).slice(0, 15);
+      return Promise.all(ids.map(function (id) {
+        return fb.get('deposito/estibas/' + id).then(function (r) {
+          if (!r) return null;
+          r.id = r.id || id; var loc = estibasLoc[id]; if (loc && loc.ing) r.ing = Object.assign({}, r.ing || {}, loc.ing);
+          estibasLoc[id] = r; return r;
+        });
+      }));
+    }).catch(function () { return []; }).then(function (rs) {
+      var vistos = {}; rs = (rs || []).filter(function (r) { if (r) vistos[r.id] = 1; return r; });
+      Object.keys(estibasLoc).forEach(function (id) { if (!vistos[id] && estibasLoc[id].n && Date.now() - (estibasLoc[id].t || 0) < 15 * 864e5) rs.unshift(estibasLoc[id]); });
+      cb(rs.filter(function (r) { return +r.n > Object.keys(r.ing || {}).length; }));
+    });
+  }
+  function faltanDe(r) { var f = []; for (var i = 1; i <= +r.n; i++) if (!(r.ing && r.ing[i])) f.push(i); return f; }
+  function pintarPendientes() {
+    var caja = document.getElementById('i-pend'); if (!caja) return;
+    estibasPendientes(function (lista) {
+      if (!document.getElementById('i-pend')) return;
+      if (!lista.length) { caja.innerHTML = '<p class="sub chico">No hay estibas con pallets sin ubicar.</p>'; return; }
+      caja.innerHTML = lista.map(function (r) {
+        var f = faltanDe(r);
+        return '<div class="pend"><div><b>' + esc(r.s) + '</b> · ' + esc(desc(r.s)) + '<br><span class="sub chico">' + f.length + ' de ' + r.n + ' pallets sin ubicar · ' + vtoHtml(r.v) + (r.tr ? ' · TR ' + esc(r.tr) : '') + '</span></div>' +
+          '<div class="fila" style="margin-top:6px"><button class="btn prim peq" data-ubicar="' + esc(r.id) + '">Ubicar pallet ' + f[0] + '</button><button class="btn sec peq" data-reimp="' + esc(r.id) + '">Reimprimir frentes</button></div></div>';
+      }).join('');
+      caja.querySelectorAll('[data-ubicar]').forEach(function (b) {
+        b.onclick = function () { var r = estibasLoc[b.dataset.ubicar], f = faltanDe(r); hojaEstiba({ tipo: 'estiba', id: r.id, n: f[0], N: +r.n, s: r.s, v: r.v || '', l: r.l || '' }); };
+      });
+      caja.querySelectorAll('[data-reimp]').forEach(function (b) { b.onclick = function () { imprimirFrentesMov(estibasLoc[b.dataset.reimp], true); }; });
+    });
+  }
+
   // ---------- pantallas ----------
   function render() {
     cerrarHoja();
@@ -612,16 +723,35 @@
   // ----- Ingreso -----
   function pIngreso() {
     var c = ctx;
-    c.n = c.n || ''; c.destinos = c.destinos || null;
+    c.n = c.n || ''; c.destinos = c.destinos || null; if (c.fijo) c.modo = 'directo';
+    ['planta', 'verif', 'recib'].forEach(function (f) { if (c[f] == null) c[f] = recDef[f] || ''; });
     var h = barra('Ingreso', true) + '<div class="cuerpo">' +
+      (!c.sku ? '<div class="tarj"><div class="paso"><i>!</i>Pendientes de ubicar</div><div id="i-pend"><p class="sub chico">Buscando estibas…</p></div></div>' : '') +
       '<div class="tarj"><div class="paso"><i>1</i>¿Qué entra?</div>' + campoSku('i-sku', c.sku) +
       (c.sku ? '<div class="dos" style="margin-top:10px"><label class="campo">Pallets<input id="i-n" type="number" inputmode="numeric" min="1" value="' + esc(c.n) + '" placeholder="0"></label>' +
         '<label class="campo">Vencimiento<input id="i-v" type="date" value="' + esc(c.v || '') + '"></label></div>' +
         '<div class="dos"><label class="campo">Lote (opcional)<input id="i-l" value="' + esc(c.l || '') + '"></label><label class="campo">Remito (opcional)<input id="i-r" value="' + esc(c.r || '') + '" inputmode="numeric"></label></div>' : '') + '</div>';
-    if (c.sku && +c.n > 0) {
+    if (c.sku) {
+      var mm = maestroDe(c.sku), bq = bloqueoDe(c.sku, c.v), dq = bq ? diasHasta(bq) : null, cl = claseEst(c.sku), bpp = bultosPallet(c.sku);
+      var viejos = stockSku(c.sku).filter(function (x) { return x.i.v && c.v && x.i.v < c.v; });
+      h += '<div class="tarj"><div class="paso"><i>2</i>Datos del frente de estiba</div>' +
+        '<p class="sub chico">' + (cl ? 'Almacenamiento <b>' + cl + '</b> · ' : '') + (mm ? 'apilabilidad ' + esc(mm.ap) + ' · ' + esc(mm.bp) + ' bultos/pallet · ' + esc(mm.pi) + ' pisos' : 'No está en el maestro de estibas') +
+        (bq ? '<br>Bloqueo ' + esc(fdia(bq)) + (dq < 0 ? ' · <b style="color:var(--rojo)">YA BLOQUEADO</b>' : dq <= 30 ? ' · <b style="color:var(--rojo)">en ' + dq + ' días</b>' : '') : '') + '</p>' +
+        (maestro && maestro.cond && maestro.cond[c.sku] ? '<div class="alerta">' + esc(maestro.cond[c.sku]) + '</div>' : '') +
+        (viejos.length ? '<div class="alerta"><b>FEFO:</b> ya hay pallets con vencimiento más viejo (' + esc(fdia(viejos[0].i.v)) + ' en ' + esc(nombre(viejos[0].k)) + ').</div>' : '') +
+        '<div class="dos"><label class="campo">Bultos<input id="i-b" type="number" inputmode="numeric" value="' + esc(c.b || (bpp && +c.n ? bpp * c.n : '')) + '"></label><label class="campo">Planta origen<input id="i-planta" value="' + esc(c.planta || '') + '"></label></div>' +
+        '<div class="dos"><label class="campo">TR<input id="i-tr" inputmode="numeric" value="' + esc(c.tr || '') + '"></label><label class="campo">Chofer<input id="i-chofer" value="' + esc(c.chofer || '') + '"></label></div>' +
+        '<div class="dos"><label class="campo">Verificó<input id="i-verif" value="' + esc(c.verif || '') + '"></label><label class="campo">Recibió<input id="i-recib" value="' + esc(c.recib || '') + '"></label></div></div>';
+      if (c.modo !== 'directo') {
+        h += '<button class="btn prim" id="i-frentes"' + (+c.n > 0 && c.v ? '' : ' disabled') + '>Registrar e imprimir frentes con QR</button>' +
+          '<p class="sub chico" style="margin:6px 2px 10px">' + (+c.n > 0 && c.v ? 'El stock se suma cuando escaneás cada frente y la posición donde lo dejás.' : 'Completá pallets y vencimiento.') + '</p>' +
+          '<button class="btn sec peq" id="i-directo">Ingresar directo, sin frentes</button>';
+      }
+    }
+    if (c.sku && +c.n > 0 && c.modo === 'directo') {
       if (!c.destinos) c.destinos = repartir(c.sku, +c.n);
       var asignados = c.destinos.reduce(function (t, d) { return t + (+d.n || 0); }, 0);
-      h += '<div class="tarj"><div class="paso"><i>2</i>¿Dónde va?</div><p class="sub chico">Sugerido: donde ya está el SKU con lugar, sus frentes y después pallets en piso vacías. Tocá una posición para cambiarla.</p><div class="reparto">' +
+      h += '<div class="tarj"><div class="paso"><i>3</i>¿Dónde va?</div><p class="sub chico">Sugerido: donde ya está el SKU con lugar, sus frentes y después pallets en piso vacías. Tocá una posición para cambiarla.</p><div class="reparto">' +
         c.destinos.map(function (d, i) {
           return '<div class="rep"><button class="lugar" data-cambiar="' + i + '"><b>' + esc(nombre(d.k)) + '</b><span>' + palDe(d.k) + '/' + capDe(d.k) + ' · ' + (itemsDe(d.k).length ? itemsDe(d.k).map(function (x) { return esc(x.s); }).join(', ') : 'vacía') + '</span></button>' +
             '<input class="inp" type="number" inputmode="numeric" min="1" value="' + d.n + '" data-cant="' + i + '" aria-label="Pallets"><button class="x" data-quitar="' + i + '" aria-label="Quitar">×</button></div>';
@@ -630,12 +760,21 @@
         '<button class="btn prim" id="i-ok"' + (asignados !== +c.n ? ' disabled' : '') + '>Confirmar ingreso</button>';
     }
     $app.innerHTML = h + '</div>';
-    enlazarSku(function (v) { c.sku = v; c.destinos = null; render(); }, function () { c.sku = null; c.destinos = null; render(); });
-    if (!c.sku) { document.getElementById('i-sku').focus(); return; }
+    enlazarSku(function (v) { c.sku = v; c.destinos = null; c.b = ''; render(); }, function () { c.sku = null; c.destinos = null; render(); });
+    if (!c.sku) { pintarPendientes(); document.getElementById('i-sku').focus(); return; }
+    ['b', 'planta', 'tr', 'chofer', 'verif', 'recib'].forEach(function (f) { document.getElementById('i-' + f).onchange = function (e) { c[f] = e.target.value.trim(); }; });
+    var bf = document.getElementById('i-frentes');
+    if (bf) bf.onclick = function () {
+      bf.disabled = true;
+      var e = registrarEstibaMov(c);
+      aviso('Estiba ' + e.id + ' registrada: ' + e.n + ' pallets de ' + e.s + '. Ahora escaneá cada frente y la posición donde queda.', 'ok');
+      ir('ingreso', { sku: null, planta: c.planta, verif: c.verif, recib: c.recib });
+    };
+    var bd = document.getElementById('i-directo'); if (bd) bd.onclick = function () { c.modo = 'directo'; render(); };
     var nInp = document.getElementById('i-n');
-    nInp.onchange = function () { c.n = Math.max(0, Math.round(+nInp.value || 0)); c.destinos = c.destinos && c.destinos.length === 1 && c.fijo ? [{ k: c.destinos[0].k, n: c.n }] : null; render(); };
-    ['v', 'l', 'r'].forEach(function (f) { document.getElementById('i-' + f).onchange = function (e) { c[f] = e.target.value.trim(); }; });
-    if (!c.n) { nInp.focus(); return; }
+    nInp.onchange = function () { c.n = Math.max(0, Math.round(+nInp.value || 0)); c.b = ''; c.destinos = c.destinos && c.destinos.length === 1 && c.fijo ? [{ k: c.destinos[0].k, n: c.n }] : null; render(); };
+    ['v', 'l', 'r'].forEach(function (f) { document.getElementById('i-' + f).onchange = function (e) { c[f] = e.target.value.trim(); if (f === 'v') render(); }; });
+    if (!c.n || c.modo !== 'directo') { if (!c.n) nInp.focus(); return; }
     $app.querySelectorAll('[data-cant]').forEach(function (inp) { inp.onchange = function () { c.destinos[+inp.dataset.cant].n = Math.max(1, Math.round(+inp.value || 1)); render(); }; });
     $app.querySelectorAll('[data-quitar]').forEach(function (b) { b.onclick = function () { c.destinos.splice(+b.dataset.quitar, 1); render(); }; });
     $app.querySelectorAll('[data-cambiar]').forEach(function (b) {
