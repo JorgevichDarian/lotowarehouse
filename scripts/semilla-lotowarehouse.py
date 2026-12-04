@@ -70,9 +70,20 @@ for b in bloques:
                     if k: v[k]+=1
             if v and v.most_common(1)[0][1]>=6: m['%d-%d'%(f,c)]=v.most_common(1)[0][0]
     if m: b['abc']=m
+# Bloques que no están en el croquis (layout Noviembre 2026, PDF): alero de litro y lata, litro tipo C y rack lateral.
+# Posición en metros, medida sobre el PDF del layout (mismo sistema de coordenadas que el croquis).
+def _extra(id,nombre,grupo,tipo,x,y,filas,cols,cw,ch,apil,cat,uso=None):
+    b=dict(id=id,nombre=nombre,grupo=grupo,tipo=tipo,x=x,y=y,filas=filas,cols=cols,cw=cw,ch=ch,apil=apil,prof=1,off={},abc={'%d-%d'%(f,c):cat for f in range(filas) for c in range(cols)})
+    if uso: b['uso']=uso
+    bloques.append(b)
+_extra('AL-LB','Alero · litro tipo B','Alero','piso',10.72,-21.04,4,8,1.249,1.15,3,'B','litro')
+_extra('AL-PL','Alero · 2 pulmones lata A','Alero','piso',10.72,-16.4,4,8,1.249,1.157,2,'A','lata')
+_extra('AL-LA','Alero · litro tipo A','Alero','piso',10.72,-11.77,8,8,1.249,1.157,3,'A','litro')
+_extra('AL-LC','Litro tipo C (14 pallets)','Alero','piso',38.96,-0.57,1,7,1.161,1.14,2,'C','litro')
+_extra('RK-DER','Rack lateral (derecha)','Racks','rack',88.89,2.85,16,1,1.161,1.157,3,'C')
 cap=sum((b['filas']*b['cols']-len(b['off']))*b['apil']*b['prof'] for b in bloques)
 print(len(bloques),'bloques', sum(b['filas']*b['cols']-len(b['off']) for b in bloques),'posiciones', cap,'cap', len(pos),'ocupadas', file=sys.stderr)
-sem=dict(version=1,croquis=dict(ancho=round(1417*S,3),alto=round(815*S,3)),
+sem=dict(version=1,bloquesV=2,croquis=dict(ancho=round(1417*S,3),alto=round(815*S,3)),
   trans=dict(lat=-38.889338,lng=-68.103735,ang=-17,esc=1),bloques={b['id']:b for b in bloques},pos=pos,dia='2026-11-27')
 open('docs/semilla.js','w').write(
  '/* Layout inicial del depósito CD Neuquén, armado desde la planilla "Layout" (hoja Actual - ABC y Apilabilidad).\n   Posiciones en metros sobre el croquis (1 px del croquis = %s m). Lo genera scripts/semilla-lotowarehouse.py. */\nwindow.DEP_SEMILLA = %s;\n'%(S,json.dumps(sem,ensure_ascii=False,separators=(',',':'))))
