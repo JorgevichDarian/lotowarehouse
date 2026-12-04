@@ -327,6 +327,7 @@
     var cat = abcDe(k);
     if (cfg.color === 'abc') { col = cat ? ABC[cat] : C.vacia; fo = cat ? (pal ? 0.78 : 0.3) : (pal ? 0.35 : 0.06); }
     else if (cfg.color === 'sug') { var sg = planVista && planVista[k]; col = sg ? colorSku(sg.f || sg.cods[0]) : C.vacia; fo = sg ? 0.75 : 0.06; }
+    else if (cfg.color === 'fres') { var fr = pal ? fresPos(k) : { est: 'sin' }; col = FRES[fr.est] || C.vacia; fo = FRES[fr.est] ? (fr.est === 'ok' ? 0.35 : 0.85) : pal ? 0.25 : 0.06; }
     else if (cfg.color === 'adh') { var ad = adhDe(b, k); col = ADH[ad.est] || C.vacia; fo = ADH[ad.est] ? 0.8 : ad.est === 'sincat' ? 0.3 : 0.06; }
     else if (cfg.color === 'sku' && p && p.it && p.it.length && p.it[0].s) { col = colorSku(p.it[0].s); fo = 0.75; }
     else if (!pal) { col = C.vacia; fo = 0.08; }
@@ -380,7 +381,7 @@
     });
   }
   function dibujarLeyenda() {
-    var h = cfg.color === 'sug'
+    var h = cfg.color === 'fres' ? fresLeyenda() : cfg.color === 'sug'
       ? (!abcProd ? '<span class="sub" style="color:#FFB35C">Todavía no se pudo leer el ABC del Tablero Depósito.</span>'
         : '<span><i style="border-color:#1F6FD1;background:#1F6FD1"></i>Color = producto sugerido para la posición</span><span class="sub" style="color:#A9AEB6">Acercá el mapa para ver el código sugerido · tocá una posición para ver hoy vs. sugerido</span>')
       : cfg.color === 'adh'
@@ -393,6 +394,7 @@
       : '<span><i style="border-color:' + C.vacia + '"></i>Vacía</span><span><i style="border-color:' + C.parc + ';background:' + C.parc + '"></i>Con lugar</span><span><i style="border-color:' + C.llena + ';background:' + C.llena + '"></i>Completa</span><span><i style="border-color:' + C.exc + ';background:' + C.exc + '"></i>Más pallets que capacidad</span>';
     if (modo === 'edit') h += '<span><i style="border-color:' + C.off + ';border-style:dashed"></i>No es posición</span>';
     document.getElementById('ley').innerHTML = h;
+    var lf = document.getElementById('ley-fres'); if (lf) lf.onchange = function () { cfg.fres = +lf.value; guardar('ldDepCfg', cfg); restilar(); panel(); };
   }
 
   // ---------- manijas (alinear grillas y mover bloques) ----------
@@ -481,10 +483,15 @@
         '<div class="fila-btn"><button type="button" class="btn sec chico" id="p-fila">Copiar a toda la fila</button><button type="button" class="btn sec chico" id="p-col">Copiar a toda la columna</button>' +
         '<button type="button" class="btn malo chico" id="p-vaciar">Vaciar</button></div>' +
         '<p class="nota">Cada cambio se guarda solo. Al poner un SKU nuevo se completa la capacidad; corregí los pallets si no está llena.</p></div>';
+      var frs = (p.it || []).map(function (i, n) { return { k: sel, n: n, i: i, f: fresDe(i) }; }).filter(function (x) { return +x.i.p && (x.f.est === 'bloq' || x.f.est === 'riesgo'); });
+      if (frs.length) h += '<div class="tarj" style="border-left:4px solid ' + FRES.bloq + '"><h3>Frescura</h3>' + frs.map(function (x) { return '<p><b>' + esc(x.i.s) + '</b> × ' + x.i.p + ' ' + fresChip(x.f) + '<br><span class="sub">' + esc(fresTxt(x.f)) + '</span></p>'; }).join('') +
+        '<div class="fila-btn"><button type="button" class="btn prim chico" id="p-fres">Imprimir planilla SKU frescura</button></div></div>';
       if (abcProd) { var sg = (planVista || plan() || {})[sel];
         h += '<div class="tarj"><h3>Sugerencia para esta posición</h3><p><b>' + esc(sugTxt(sg)) + '</b></p>' +
           '<p class="nota">' + (b.tipo === 'cancha' ? 'Reacomoda los SKU que ya están en esta cancha: los más rápidos de picking a los frentes A y a los más cercanos a la reposición (derecha).' : 'Lugares por familia según el % de pallets que mueve; los más rápidos, en las posiciones con menos recorrido desde el alero y hacia las canchas.') + '</p></div>'; }
     } else {
+      if (cfg.color === 'fres') { var fl = fresLista(); h += '<div class="tarj"><h2>Frescura</h2><p>' + (fl.length ? '<b>' + fl.length + '</b> posiciones con pallets bloqueados o con bloqueo en ≤ ' + (+cfg.fres || 30) + ' días. Tocá una en rojo o ámbar para imprimir su planilla.' : 'No hay pallets con problema de frescura con ese margen.') + '</p>' +
+        '<div class="fila-btn"><button type="button" class="btn prim chico" id="p-fres-todas">Ver la lista y elegir cuáles imprimir</button></div></div>'; }
       h += '<div class="tarj"><h2>Posiciones</h2><p>Tocá un cuadrito del mapa para cargar SKU, pallets y apilabilidad. Acercá el mapa para ver los códigos.</p>' +
         (puede('editar') ? '<div class="fila-btn"><button type="button" class="btn sec chico" id="p-planilla">Poner en las canchas los SKU de la planilla</button></div><p class="nota">Completa los frentes de cancha vacíos del ' + esc(fdia(DIA)) + ' con el SKU del layout (noviembre 2026), con 0 pallets. No toca los que ya tienen SKU.</p>' : '') + '</div>';
     }
@@ -499,6 +506,8 @@
     h += '</div>';
     $panel.innerHTML = h + datalist();
     var bp = document.getElementById('p-planilla'); if (bp) bp.onclick = cargarPlanilla;
+    var pf = document.getElementById('p-fres'); if (pf) pf.onclick = function () { imprimirFrescura((pos[sel].it || []).map(function (i, n) { return { k: sel, n: n, i: i, f: fresDe(i) }; }).filter(function (x) { return +x.i.p && (x.f.est === 'bloq' || x.f.est === 'riesgo'); })); };
+    var pft = document.getElementById('p-fres-todas'); if (pft) pft.onclick = function () { location.hash = 'frescura'; irVista('frescura'); };
     var b2 = document.getElementById('p-busca');
     b2.onchange = function () { busca = b2.value.trim(); panelPos(); restilar(); };
     $panel.querySelectorAll('[data-ir]').forEach(function (x) { x.onclick = function () { irA(x.dataset.ir); }; });
@@ -849,6 +858,7 @@
   var maestro = leer('ldDepMaestro', null); // { sku: { cod: [negocio, bultosPallet, apil, pisos, bultosPiso, kgPallet, vidaUtil, diasBloqueo] }, cond: { cod: texto }, cargado, archivo }
   var estibasHoy = leer('ldDepEstibas', {});
   var QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
+  var LOGOS = window.LTW_LOGOS || {};
   function datoMaestro(s) {
     var m = maestro && maestro.sku && maestro.sku[String(s).trim()];
     return m ? { neg: m[0], bp: m[1], ap: m[2], pi: m[3], bpiso: m[4], kg: m[5], vu: m[6], bd: m[7] } : null;
@@ -922,6 +932,7 @@
       '<label class="campo">Chofer<input class="inp" id="r-chofer" value="' + esc(f.chofer || '') + '"></label>' +
       '<label class="campo">Verificó<input class="inp" id="r-verif" value="' + esc(f.verif || '') + '"></label>' +
       '<label class="campo">Recibió<input class="inp" id="r-recib" value="' + esc(f.recib || '') + '"></label>' +
+      '<label class="campo">Comentario (sale grande en el frente)<input class="inp" id="r-com" maxlength="120" value="' + esc(f.com || '') + '"></label>' +
       '<label class="campo">Copias por pallet<select class="inp" id="r-copias"><option value="2"' + (f.copias == 2 ? ' selected' : '') + '>2 (una hoja A4 por pallet)</option><option value="1"' + (f.copias == 1 ? ' selected' : '') + '>1 (media hoja por pallet)</option></select></label>' +
       '</div>' + datalist() +
       (f.s ? '<div class="rec-res"><b>' + esc(f.s) + ' · ' + esc(descSku(f.s)) + '</b>' +
@@ -937,7 +948,7 @@
       '<div class="caja-b"><h2>Carteles de posición</h2><p class="nota">Un QR por posición (frente de cancha, posición de piso, alero o rack). Se imprimen una vez y se pegan en el piso, la columna o el cartel de la cancha.</p>' +
       '<div class="rec-grupos">' + Object.keys(grupos).sort().map(function (g) { return '<label><input type="checkbox" data-g="' + esc(g) + '"> ' + esc(g) + ' <span class="sub">(' + grupos[g].reduce(function (t, id) { return t + celdas(layout.bloques[id]).length; }, 0) + ')</span></label>'; }).join('') + '</div>' +
       '<div class="fila-btn"><button type="button" class="btn prim" id="r-pos">Imprimir carteles</button></div></div></div>';
-    var campos = { s: 'r-s', v: 'r-v', n: 'r-n', b: 'r-b', l: 'r-l', planta: 'r-planta', tr: 'r-tr', chofer: 'r-chofer', verif: 'r-verif', recib: 'r-recib', copias: 'r-copias' };
+    var campos = { s: 'r-s', v: 'r-v', n: 'r-n', b: 'r-b', l: 'r-l', planta: 'r-planta', tr: 'r-tr', chofer: 'r-chofer', verif: 'r-verif', recib: 'r-recib', com: 'r-com', copias: 'r-copias' };
     Object.keys(campos).forEach(function (k) {
       document.getElementById(campos[k]).onchange = function (e) {
         var val = e.target.value.trim(); if (REC[k] === val) return;
@@ -957,7 +968,7 @@
   function registrarEstiba() {
     var f = REC, n = Math.max(1, Math.round(+f.n || 0)), m = datoMaestro(f.s), a = datoAbc(f.s);
     var id = 'E' + Date.now().toString(36).toUpperCase();
-    var e = { id: id, s: f.s, d: skus[f.s] ? skus[f.s].d : descSku(f.s), v: f.v, l: f.l || '', n: n, b: +f.b || 0, planta: f.planta || '', tr: f.tr || '', chofer: f.chofer || '', verif: f.verif || '', recib: f.recib || '',
+    var e = { id: id, s: f.s, d: skus[f.s] ? skus[f.s].d : descSku(f.s), v: f.v, l: f.l || '', n: n, b: +f.b || 0, planta: f.planta || '', tr: f.tr || '', chofer: f.chofer || '', verif: f.verif || '', recib: f.recib || '', com: f.com || '',
       t: Date.now(), dia: hoy(), u: yo ? yo.usuario : '', bloq: bloqueoDe(f.s, f.v), cl: a ? a.e || '' : '', copias: +f.copias || 2,
       neg: m ? m.neg : '', ap: m ? m.ap : '', bp: m ? m.bp : (skus[f.s] && +skus[f.s].bp) || '', pi: m ? m.pi : '', bpiso: m ? m.bpiso : '', kg: m ? m.kg : '',
       cond: maestro && maestro.cond ? maestro.cond[f.s] || '' : '', sug: posicionesPara(f.s, n) };
@@ -966,7 +977,7 @@
     subir('put', 'deposito/estibas/' + id, rec);
     if (!fb || !fb.sesion()) aviso('Sin sesión: el frente se imprime pero la estiba no queda registrada en Firebase.');
     imprimirFrentes(e);
-    REC.n = ''; REC.b = ''; REC.l = ''; guardar('ldDepRecepcion', REC); vistaRecepcion();
+    REC.n = ''; REC.b = ''; REC.l = ''; REC.com = ''; guardar('ldDepRecepcion', REC); vistaRecepcion();
   }
   function qrTexto(e, i) { return ['LTW1', 'E', e.id, i, e.n, e.s, e.v || '', e.l || ''].join('|'); }
   function conQR(cb) {
@@ -991,11 +1002,13 @@
   }
   var CSS_FRENTE = '@page{size:A4 portrait;margin:6mm}*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#000}' +
     '.hoja{height:284mm;display:flex;flex-direction:column;justify-content:space-between;page-break-after:always}.hoja:last-child{page-break-after:auto}' +
-    '.fr{height:139mm;border:2px solid #000;display:grid;grid-template-columns:38mm 1fr 44mm;grid-template-rows:9mm 16mm 1fr;font-size:3.2mm}' +
+    '.fr{height:139mm;border:2px solid #000;display:grid;grid-template-columns:38mm 1fr 44mm;grid-template-rows:12mm 16mm 1fr;font-size:3.2mm}' +
+    '.top .lg{padding:.5mm 1.5mm;align-items:center}.top .lg img{height:10.5mm;display:block}.fr.fres{border:1.4mm solid #C00}.fres .top{background:#C00;color:#fff}.fres .top div{border-color:#fff}' +
     '.corte{border-top:1px dashed #888;height:0}.top{grid-column:1/4;display:flex;border-bottom:1px solid #000}.top div{padding:1mm 2mm;border-right:1px solid #000;display:flex;flex-direction:column;justify-content:center}.top div:last-child{border:0;margin-left:auto}' +
     '.top b{font-size:4mm}.prod{grid-column:2/4;background:#000;color:#fff;font-weight:700;font-size:7.5mm;display:flex;align-items:center;padding:0 3mm;overflow:hidden;white-space:nowrap}' +
     '.izq{grid-row:2/4;border-right:1px solid #000;padding:1.5mm;display:flex;flex-direction:column;gap:1.4mm}.izq .k{font-size:2.6mm;font-weight:700;text-decoration:underline}.izq .v{border:1px solid #000;text-align:center;font-weight:700;font-size:4.5mm;padding:.4mm}' +
-    '.cen{display:grid;grid-template-rows:auto auto auto 1fr;border-right:1px solid #000}.fila{display:flex;align-items:center;border-bottom:1px solid #000;min-height:18mm}.fila .et{width:24mm;font-weight:700;font-size:4.2mm;padding-left:2mm}' +
+    '.fila.com{min-height:15mm;align-items:stretch}.fila.com .et{font-size:3.3mm;display:flex;align-items:center}.fila.com .txt{flex:1;font-weight:700;font-size:4.2mm;line-height:1.2;padding:1mm 2mm;border-left:1px solid #000;display:flex;align-items:center}.fila.com.alerta .txt{background:#C00;color:#fff}' +
+    '.cen{display:grid;grid-template-rows:auto auto auto auto 1fr;border-right:1px solid #000}.fila{display:flex;align-items:center;border-bottom:1px solid #000;min-height:18mm}.fila .et{width:24mm;font-weight:700;font-size:4.2mm;padding-left:2mm}' +
     '.fila .gr{flex:1;background:#000;color:#fff;font-weight:700;font-size:14mm;text-align:center;line-height:1.05}.fila .gr.blanco{background:#fff;color:#000}' +
     '.der{display:flex;flex-direction:column}.der .c{border-bottom:1px solid #000;padding:1.2mm 2mm}.der .c b{display:block;font-size:5mm}.der .c small{font-size:2.6mm;font-weight:700;text-decoration:underline}' +
     '.alm{font-size:16mm!important;text-align:center}.qr{flex:1;display:flex;align-items:center;justify-content:center;padding:1.5mm}.qr svg{width:36mm;height:36mm}' +
@@ -1003,17 +1016,18 @@
   function frenteHtml(e, i) {
     var sug = e.sug && e.sug[i - 1] ? cortoCelda(e.sug[i - 1]) : '';
     var dB = e.bloq ? Math.round((new Date(e.bloq) - new Date(hoy())) / 864e5) : null;
-    return '<div class="fr">' +
-      '<div class="top"><div><small>FRENTE DE ESTIBA</small><b>' + esc(e.neg || '') + '</b></div><div><small>INGRESO AL CD</small><b>' + esc(new Date(e.t).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' })) + '</b></div>' +
-      '<div><small>PL. ORIGEN</small><b>' + esc(e.planta || '–') + '</b></div><div><small>VERIFICÓ</small><b>' + esc(e.verif || '') + '</b></div><div><small>ESTIBA</small><b>' + esc(e.id) + '</b></div></div>' +
+    return '<div class="fr' + (e.fres ? ' fres' : '') + '">' +
+      '<div class="top"><div class="lg">' + (LOGOS.lt ? '<img src="' + LOGOS.lt + '" alt="Logística Total">' : '') + '</div><div><small>' + (e.fres ? 'PLANILLA SKU FRESCURA' : 'FRENTE DE ESTIBA') + '</small><b>' + esc(e.neg || '') + '</b></div><div><small>' + (e.fres ? 'EMITIDA' : 'INGRESO AL CD') + '</small><b>' + esc(new Date(e.t).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' })) + '</b></div>' +
+      '<div><small>PL. ORIGEN</small><b>' + esc(e.planta || '–') + '</b></div><div><small>VERIFICÓ</small><b>' + esc(e.verif || '') + '</b></div><div><small>ESTIBA</small><b>' + esc(e.id) + '</b></div><div class="lg">' + (LOGOS.dpo ? '<img src="' + LOGOS.dpo + '" alt="DPO">' : '') + '</div></div>' +
       '<div class="izq"><div class="k">PALLET</div><div class="v" style="font-size:7mm">' + i + '/' + e.n + '</div><div class="k">APILABILIDAD</div><div class="v">' + esc(e.ap || '–') + '</div>' +
       '<div class="k">BUL X PALLET</div><div class="v">' + esc(e.bp || '–') + '</div><div class="k">PISOS</div><div class="v">' + esc(e.pi || '–') + '</div><div class="k">BUL X PISO</div><div class="v">' + esc(e.bpiso || '–') + '</div>' +
       '<div class="k">PESO</div><div class="v">' + (e.kg ? esc(Number(e.kg).toLocaleString('es-AR')) + ' kg' : '–') + '</div><div class="k">RECIBIÓ</div><div class="v" style="font-size:3.4mm">' + esc(e.recib || '') + '</div></div>' +
       '<div class="prod">' + esc(e.d || '') + '</div>' +
       '<div class="cen"><div class="fila"><span class="et">SKU</span><span class="gr">' + esc(e.s) + '</span></div>' +
       '<div class="fila"><span class="et">VTO</span><span class="gr">' + esc(fLarga(e.v)) + '</span></div>' +
-      '<div class="fila"><span class="et">BLOQUEO</span><span class="gr' + (dB != null && dB < 0 ? ' bloqueado' : ' blanco') + '">' + esc(e.bloq ? fLarga(e.bloq) : '–') + '</span></div>' +
-      '<div class="pie">' + (sug ? 'Posición sugerida: <span class="sug">' + esc(sug) + '</span>' : 'Posición: a definir') + (e.l ? ' · Lote ' + esc(e.l) : '') + (e.tr ? ' · TR ' + esc(e.tr) : '') + (e.chofer ? ' · Chofer ' + esc(e.chofer) : '') +
+      '<div class="fila"><span class="et">BLOQUEO</span><span class="gr' + (dB != null && (dB < 0 || e.fres) ? ' bloqueado' : ' blanco') + '">' + esc(e.bloq ? fLarga(e.bloq) : '–') + '</span></div>' +
+      '<div class="fila com' + (e.fres ? ' alerta' : '') + '"><span class="et">COMENTARIO</span><span class="txt">' + esc(e.com || '') + '</span></div>' +
+      '<div class="pie">' + (sug ? (e.fres ? 'Posición: ' : 'Posición sugerida: ') + '<span class="sug">' + esc(sug) + '</span>' : 'Posición: a definir') + (e.l ? ' · Lote ' + esc(e.l) : '') + (e.tr ? ' · TR ' + esc(e.tr) : '') + (e.chofer ? ' · Chofer ' + esc(e.chofer) : '') +
       (e.cond ? '<div class="cond">' + esc(e.cond) + '</div>' : '') + '</div></div>' +
       '<div class="der"><div class="c"><small>BULTOS</small><b>' + esc(e.b || '–') + '</b></div><div class="c"><small>SEMANA BLOQUEO</small><b>' + (e.bloq ? semanaIso(e.bloq) : '–') + '</b></div>' +
       '<div class="c"><small>ALMACENAMIENTO</small><b class="alm">' + esc(e.cl || '–') + '</b></div><div class="qr" data-qr="' + i + '"></div></div></div>';
@@ -1045,6 +1059,150 @@
     abrirImpresion('Carteles de posición', css, cuerpo, qrs);
   }
 
+  // ---------- Frescura: pallets cerca del bloqueo (vencimiento − días de bloqueo del maestro) ----------
+  var FRES = { bloq: '#FF5A5A', riesgo: '#F2B33D', ok: '#2ECC71' };
+  function diasA(d) { return Math.round((new Date(d + 'T12:00:00') - new Date(hoy() + 'T12:00:00')) / 864e5); }
+  // est: 'bloq' (ya pasó la fecha) · 'riesgo' (faltan ≤ umbral días) · 'ok' · 'sin' (sin vencimiento cargado)
+  function fresDe(i) {
+    if (!i || !i.s || !i.v) return { est: 'sin' };
+    var bq = bloqueoDe(i.s, i.v), ref = bq || i.v, d = diasA(ref);
+    return { est: d < 0 ? 'bloq' : d <= (+cfg.fres || 30) ? 'riesgo' : 'ok', d: d, ref: ref, porVto: !bq, bloq: bq };
+  }
+  function fresPos(k) {
+    var p = pos[k], peor = { est: 'sin' }, orden = { sin: 0, ok: 1, riesgo: 2, bloq: 3 };
+    (p && p.it || []).forEach(function (i) { if (!+i.p) return; var f = fresDe(i); if (orden[f.est] > orden[peor.est] || (f.est === peor.est && f.d < peor.d)) peor = f; });
+    return peor;
+  }
+  function fresLista() {
+    var r = [];
+    Object.keys(pos).forEach(function (k) {
+      if (!layout.bloques[k.split('|')[0]]) return;
+      (pos[k].it || []).forEach(function (i, n) { if (!+i.p) return; var f = fresDe(i); if (f.est === 'bloq' || f.est === 'riesgo') r.push({ k: k, n: n, i: i, f: f }); });
+    });
+    return r.sort(function (a, b) { return a.f.d - b.f.d; });
+  }
+  function fresTxt(f) {
+    var que = f.porVto ? 'vencimiento' : 'bloqueo';
+    return f.est === 'bloq' ? (f.porVto ? 'VENCIDO' : 'BLOQUEADO') + ' desde el ' + fLarga(f.ref) + ' — NO DESPACHAR, separar y avisar'
+      : f.d === 0 ? que.toUpperCase() + ' HOY — despachar primero' : 'FRESCURA: ' + que + ' en ' + f.d + ' días (' + fLarga(f.ref) + ') — PRIORIZAR DESPACHO';
+  }
+  function fresChip(f) { return '<span class="chip" style="background:' + (f.est === 'bloq' ? '#FFD9D9;color:#A61B1B' : '#FFF1D6;color:#7A4F00') + '">' + (f.est === 'bloq' ? (f.porVto ? 'vencido' : 'bloqueado') : f.d + ' días') + '</span>'; }
+  var nFres = 0;
+  // la planilla de frescura es el mismo frente, marcado en rojo; se registra como estiba ya ubicada en su posición
+  function imprimirFrescura(sel) {
+    if (!sel.length) return aviso('Elegí al menos un pallet.');
+    var cuerpo = '', qrs = [], base = Date.now().toString(36).toUpperCase(), copias = +REC.copias || 2;
+    sel.forEach(function (x, j) {
+      var i = x.i, m = datoMaestro(i.s), b = layout.bloques[x.k.split('|')[0]], n = Math.max(1, Math.round(+i.p) || 1), id = 'F' + base + (nFres++).toString(36).toUpperCase();
+      var e = { id: id, fres: 1, s: i.s, d: skus[i.s] ? skus[i.s].d : descSku(i.s), v: i.v, l: i.l || '', n: n, b: (m && m.bp ? m.bp * n : ''), t: Date.now(), dia: hoy(), u: yo ? yo.usuario : '',
+        bloq: bloqueoDe(i.s, i.v), cl: claseProd(i.s, b) || '', neg: m ? m.neg : '', ap: m ? m.ap : '', bp: m ? m.bp : (skus[i.s] && +skus[i.s].bp) || '', pi: m ? m.pi : '', bpiso: m ? m.bpiso : '', kg: m ? m.kg : '',
+        cond: maestro && maestro.cond ? maestro.cond[i.s] || '' : '', com: fresTxt(x.f), sug: [], planta: '', verif: '', recib: '' };
+      for (var q = 0; q < n; q++) e.sug.push(x.k);
+      var rec = Object.assign({}, e), ing = {}; rec.sug = e.sug.map(function (k) { return k.replace('|', '~'); });
+      for (var p = 1; p <= n; p++) ing[p] = x.k.replace('|', '~');
+      rec.ing = ing; rec.tipo = 'frescura';
+      subir('put', 'deposito/estibas/' + id, rec);
+      for (var a = 1; a <= n; a++) {
+        var key = j + '-' + a; qrs.push([key, qrTexto(e, a)]);
+        var f1 = frenteHtml(e, a).replace('data-qr="' + a + '"', 'data-qr="' + key + '"');
+        cuerpo += '<div class="hoja">' + f1 + (copias === 2 ? '<div class="corte"></div>' + f1 : '') + '</div>';
+      }
+    });
+    abrirImpresion('Planillas SKU frescura ' + hoy(), CSS_FRENTE, cuerpo, qrs);
+  }
+  function selFresDias(id) {
+    return '<select id="' + id + '" class="inp" style="width:auto;display:inline-block;padding:0 4px;height:24px">' + [7, 15, 30, 45, 60, 90].map(function (n) { return '<option' + (n == (+cfg.fres || 30) ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select>';
+  }
+  function fresLeyenda() {
+    return '<span><i style="border-color:' + FRES.bloq + ';background:' + FRES.bloq + '"></i>Bloqueado / vencido</span><span><i style="border-color:' + FRES.riesgo + ';background:' + FRES.riesgo + '"></i>Bloqueo en ≤ ' + selFresDias('ley-fres') + ' días</span>' +
+      '<span><i style="border-color:' + FRES.ok + ';background:' + FRES.ok + '"></i>OK</span><span><i style="border-color:' + C.vacia + '"></i>Vacía o sin vencimiento</span>' +
+      (!maestro ? '<span class="sub" style="color:#FFB35C">Sin maestro de estibas: se usa el vencimiento</span>' : '');
+  }
+  function vistaFrescura() {
+    var el = document.getElementById('v-frescura'), l = fresLista(), sinV = 0;
+    Object.keys(pos).forEach(function (k) { (pos[k].it || []).forEach(function (i) { if (+i.p && i.s && !i.v) sinV += +i.p; }); });
+    el.innerHTML = '<div><div class="caja-b"><h2>Generar planilla SKU frescura</h2>' +
+      '<p class="nota">Pallets del ' + esc(fdia(DIA)) + ' que ya pasaron su fecha de bloqueo o la alcanzan en los próximos ' + selFresDias('f-dias') + ' días. Bloqueo = vencimiento − días de bloqueo del maestro de estibas (sin maestro, se usa el vencimiento).' +
+      (sinV ? ' <b>' + sinV + ' pallets no tienen vencimiento cargado</b> y no entran.' : '') + '</p>' +
+      '<p class="nota">La planilla es el mismo frente de estiba, con borde rojo y el aviso de frescura en el comentario. Su QR sirve igual en el celular (muestra la posición y permite moverlo).</p>' +
+      '<div class="herr"><button type="button" class="btn prim" id="f-imp">Imprimir planillas seleccionadas</button><button type="button" class="btn sec chico" id="f-todas">Marcar todas</button><button type="button" class="btn sec chico" id="f-ninguna">Ninguna</button>' +
+      '<button type="button" class="btn sec chico" id="f-mapa">Ver en el mapa</button><span class="sub">' + l.length + ' renglones · ' + l.filter(function (x) { return x.f.est === 'bloq'; }).length + ' bloqueados</span></div>' +
+      '<div class="tabla-caja"><table><thead><tr><th></th><th>Posición</th><th>SKU</th><th>Descripción</th><th class="n">Pallets</th><th>Vence</th><th>Bloqueo</th><th>Estado</th><th></th></tr></thead><tbody>' +
+      (l.length ? l.map(function (x, n) {
+        return '<tr><td><input type="checkbox" data-fi="' + n + '"' + (x.f.est === 'bloq' || x.f.d <= 15 ? ' checked' : '') + '></td><td>' + esc(nombreCelda(x.k)) + '</td><td><b>' + esc(x.i.s) + '</b></td><td>' + esc(skus[x.i.s] ? skus[x.i.s].d : '') + '</td><td class="n">' + (+x.i.p) + '</td>' +
+          '<td>' + esc(fLarga(x.i.v)) + '</td><td>' + esc(x.f.bloq ? fLarga(x.f.bloq) : '–') + '</td><td>' + fresChip(x.f) + '</td><td><button type="button" class="btn sec chico" data-fver="' + esc(x.k) + '">Mapa</button></td></tr>';
+      }).join('') : '<tr><td colspan="9" class="sub">No hay pallets con problema de frescura con ese margen.</td></tr>') + '</tbody></table></div></div></div>';
+    document.getElementById('f-dias').onchange = function (e) { cfg.fres = +e.target.value; guardar('ldDepCfg', cfg); vistaFrescura(); };
+    var cbs = function () { return [].slice.call(el.querySelectorAll('[data-fi]')); };
+    document.getElementById('f-todas').onclick = function () { cbs().forEach(function (c) { c.checked = true; }); };
+    document.getElementById('f-ninguna').onclick = function () { cbs().forEach(function (c) { c.checked = false; }); };
+    document.getElementById('f-imp').onclick = function () { imprimirFrescura(cbs().filter(function (c) { return c.checked; }).map(function (c) { return l[+c.dataset.fi]; })); };
+    var verMapa = function (k) { cfg.color = 'fres'; guardar('ldDepCfg', cfg); marcar('.capas [data-c]', 'c', cfg.color); location.hash = 'mapa'; irVista('mapa'); dibujarLeyenda(); if (k) irA(k); };
+    document.getElementById('f-mapa').onclick = function () { verMapa(null); };
+    el.querySelectorAll('[data-fver]').forEach(function (b) { b.onclick = function () { verMapa(b.dataset.fver); }; });
+  }
+
+  // ---------- maestro de estibas cargado a mano (para dejar de usar el Excel) ----------
+  var CAMPOS_M = [['neg', 'Negocio', 0], ['bp', 'Bultos por pallet', 1], ['ap', 'Apilabilidad', 2], ['pi', 'Pisos', 3], ['bpiso', 'Bultos por piso', 4], ['kg', 'Peso del pallet (kg)', 5], ['vu', 'Vida útil (días)', 6], ['bd', 'Días de bloqueo', 7]];
+  var mEdit = '';
+  function faltanMaestro() {
+    var en = {}, r = [];
+    Object.keys(pos).forEach(function (k) { (pos[k].it || []).forEach(function (i) { if (i.s && +i.p) en[i.s] = (en[i.s] || 0) + (+i.p); }); });
+    var tiene = function (c) { return maestro && maestro.sku && maestro.sku[c]; };
+    Object.keys(en).forEach(function (c) { if (!tiene(c)) r.push({ c: c, why: en[c] + ' pallets en el depósito', o: 0 }); });
+    if (abcProd && abcProd.articulos) Object.keys(abcProd.articulos).forEach(function (c) {
+      if (tiene(c) || en[c] || (skus[c] && skus[c].a)) return; var a = abcProd.articulos[c];
+      r.push({ c: c, why: 'con venta · clase estibas ' + (a.e || 'C') + ', picking ' + (a.p || 'C'), o: { A: 1, B: 2, C: 3 }[a.e || 'C'] || 3 });
+    });
+    return r.sort(function (a, b) { return a.o - b.o || (+a.c) - (+b.c); });
+  }
+  function cardMaestro() {
+    var m = mEdit ? datoMaestro(mEdit) : null, fl = faltanMaestro(), ed = puede('skus');
+    var val = function (k) { if (m && m[k] != null && m[k] !== '') return m[k]; return k === 'bp' && skus[mEdit] && skus[mEdit].bp ? skus[mEdit].bp : ''; };
+    return '<div class="caja-b"><h2>Completar o corregir el maestro de estibas</h2>' +
+      '<p class="nota">Lo que se carga acá queda en el maestro para todos (web y celular), igual que si viniera del Excel. Ojo: si se vuelve a subir el Excel, lo reemplaza entero.</p>' +
+      '<div class="rec-form"><label class="campo">SKU<input class="inp" id="m-cod" list="dl-skus" value="' + esc(mEdit) + '" placeholder="Código"></label>' +
+      (mEdit ? CAMPOS_M.map(function (c) { return '<label class="campo">' + c[1] + '<input class="inp" id="m-' + c[0] + '"' + (c[0] === 'neg' ? '' : ' type="number" min="0" step="any"') + ' value="' + esc(val(c[0])) + '"' + (ed ? '' : ' disabled') + '></label>'; }).join('') +
+        '<label class="campo" style="grid-column:1/-1">Condición específica (opcional)<input class="inp" id="m-cond" value="' + esc(maestro && maestro.cond && maestro.cond[mEdit] || '') + '"' + (ed ? '' : ' disabled') + '></label>' : '') + '</div>' +
+      (mEdit ? '<p class="nota"><b>' + esc(mEdit) + '</b> · ' + esc(descSku(mEdit)) + (m ? ' · ya está en el maestro (podés corregirlo)' : ' · <b style="color:#B7791F">no está en el maestro</b>') + '</p>' +
+        (ed ? '<div class="fila-btn"><button type="button" class="btn prim" id="m-guardar">Guardar en el maestro</button><button type="button" class="btn sec" id="m-cancelar">Cancelar</button></div>' : '') : '') +
+      '<h3 style="margin-top:14px">Faltan en el maestro (' + fl.length + ')</h3><p class="nota">Primero los que hoy tienen pallets en el depósito, después los que tienen venta según el ABC (A, B y C). Tocá uno para cargarlo.</p>' +
+      '<div class="tabla-caja" style="max-height:300px"><table><tbody>' + (fl.length ? fl.slice(0, 300).map(function (x) {
+        return '<tr><td><button type="button" class="btn sec chico" data-medit="' + esc(x.c) + '">' + esc(x.c) + '</button></td><td>' + esc(skus[x.c] ? skus[x.c].d : '') + '</td><td class="sub">' + esc(x.why) + '</td></tr>';
+      }).join('') : '<tr><td class="sub">No falta ninguno.</td></tr>') + '</tbody></table></div>' +
+      '<div class="fila-btn"><button type="button" class="btn sec chico" id="m-csv">Descargar el maestro (CSV para Excel)</button></div></div>';
+  }
+  function enlazarMaestro() {
+    var cod = document.getElementById('m-cod'); if (!cod) return;
+    cod.onchange = function () { mEdit = cod.value.trim().split(' ')[0]; vistaSkus(); };
+    document.querySelectorAll('[data-medit]').forEach(function (b) { b.onclick = function () { mEdit = b.dataset.medit; vistaSkus(); var c = document.getElementById('m-cod'); if (c) c.scrollIntoView({ block: 'center' }); var n = document.getElementById('m-neg'); if (n) n.focus(); }; });
+    var pi = document.getElementById('m-pi'), bpi = document.getElementById('m-bpiso'), bp = document.getElementById('m-bp');
+    if (pi && bpi && bp) pi.oninput = bpi.oninput = function () { if (+pi.value && +bpi.value) bp.value = +pi.value * +bpi.value; };
+    var c0 = document.getElementById('m-cancelar'); if (c0) c0.onclick = function () { mEdit = ''; vistaSkus(); };
+    var g = document.getElementById('m-guardar');
+    if (g) g.onclick = function () {
+      var arr = CAMPOS_M.map(function (c) { var v = document.getElementById('m-' + c[0]).value.trim(); return c[0] === 'neg' ? v.toUpperCase() : v === '' ? null : num(v, null); });
+      if (!arr[1]) return aviso('Falta bultos por pallet.');
+      var nuevo = !maestro; if (nuevo) maestro = { sku: {}, cond: {}, cargado: new Date().toISOString(), archivo: 'carga manual' };
+      maestro.sku = maestro.sku || {}; maestro.cond = maestro.cond || {};
+      maestro.sku[mEdit] = arr;
+      var cond = document.getElementById('m-cond').value.trim();
+      if (cond) maestro.cond[mEdit] = cond; else delete maestro.cond[mEdit];
+      guardar('ldDepMaestro', maestro);
+      if (nuevo) subir('put', 'deposito/maestro', maestro);
+      else { subir('put', 'deposito/maestro/sku/' + mEdit, arr); subir('put', 'deposito/maestro/cond/' + mEdit, cond || null); }
+      aviso(!fb || !fb.sesion() ? 'Sin sesión: quedó solo en este navegador.' : mEdit + ' guardado en el maestro de estibas.');
+      mEdit = ''; vistaSkus();
+    };
+    document.getElementById('m-csv').onclick = function () {
+      var filas = [['Código', 'Descripción'].concat(CAMPOS_M.map(function (c) { return c[1]; }), ['Condición específica'])];
+      Object.keys(maestro && maestro.sku || {}).sort(function (a, b) { return a - b; }).forEach(function (c) { filas.push([c, skus[c] ? skus[c].d : ''].concat(maestro.sku[c].map(function (v) { return v == null ? '' : v; }), [maestro.cond && maestro.cond[c] || ''])); });
+      var csv = '\ufeff' + filas.map(function (f) { return f.map(function (v) { v = String(v); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(';'); }).join('\n');
+      var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = 'lotowarehouse-maestro-estibas-' + hoy() + '.csv';
+      document.body.appendChild(a); a.click(); a.remove();
+    };
+  }
+
   // ---------- vista SKUs ----------
   function vistaSkus() {
     var el = document.getElementById('v-skus'), ks = Object.keys(skus).sort(function (a, b) { return (skus[a].a || 0) - (skus[b].a || 0) || a - b; });
@@ -1056,7 +1214,7 @@
       '<div class="tabla-caja"><table><thead><tr><th>Código</th><th>Descripción</th><th class="n">Bultos por pallet</th><th>Estado</th></tr></thead><tbody id="s-tabla"></tbody></table></div></div>' +
       '<div class="caja-b"><h2>Maestro de estibas (frente de estiba)</h2><p class="nota">Subí el Excel del frente de estiba (el que tiene la hoja "Maestro sku"). Se toman bultos por pallet, apilabilidad, pisos, bultos por piso, peso, vida útil, días de bloqueo y las condiciones específicas. Se usa para imprimir los frentes con QR y en el celular (bloqueo y FEFO).</p>' +
       '<p class="nota">' + (maestro ? 'Cargado: <b>' + Object.keys(maestro.sku || {}).length + ' SKUs</b> · ' + esc(maestro.archivo || '') + ' · ' + esc(new Date(maestro.cargado).toLocaleString('es-AR')) : 'Todavía no se cargó.') + '</p>' +
-      (puede('skus') ? '<label class="btn prim chico">Subir Excel del frente de estiba<input type="file" id="s-maestro" accept=".xls,.xlsx,.xlsm" hidden></label>' : '') + '</div></div>';
+      (puede('skus') ? '<label class="btn prim chico">Subir Excel del frente de estiba<input type="file" id="s-maestro" accept=".xls,.xlsx,.xlsm" hidden></label>' : '') + '</div>' + cardMaestro() + datalist() + '</div>';
     var pintar = function (q) {
       q = (q || '').toLowerCase();
       var f = ks.filter(function (k) { return !q || k.toLowerCase().indexOf(q) >= 0 || (skus[k].d || '').toLowerCase().indexOf(q) >= 0; });
@@ -1068,6 +1226,7 @@
     document.getElementById('s-busca').oninput = function (e) { pintar(e.target.value); };
     var arch = document.getElementById('s-arch'); if (arch) arch.onchange = function (e) { var f = e.target.files[0]; if (f) importarSkus(f); };
     var am = document.getElementById('s-maestro'); if (am) am.onchange = function (e) { var f = e.target.files[0]; if (f) importarMaestro(f); };
+    enlazarMaestro();
   }
   function importarSkus(f) {
     var hecho = function (filas) {
@@ -1235,7 +1394,7 @@
   // ---------- vistas y controles ----------
   var vista = 'mapa';
   function irVista(v) {
-    if (['mapa', 'ocupacion', 'abc', 'recepcion', 'skus', 'usuarios'].indexOf(v) < 0 || (v === 'usuarios' && !(fb && fb.sesion() && puede('usuarios')))) v = 'mapa';
+    if (['mapa', 'ocupacion', 'abc', 'recepcion', 'frescura', 'skus', 'usuarios'].indexOf(v) < 0 || (v === 'usuarios' && !(fb && fb.sesion() && puede('usuarios')))) v = 'mapa';
     vista = v;
     document.querySelectorAll('nav.tabs a').forEach(function (a) { a.classList.toggle('act', a.dataset.v === v); });
     document.getElementById('v-mapa').hidden = v !== 'mapa';
@@ -1243,12 +1402,14 @@
     document.getElementById('v-skus').hidden = v !== 'skus';
     document.getElementById('v-abc').hidden = v !== 'abc';
     document.getElementById('v-recepcion').hidden = v !== 'recepcion';
+    document.getElementById('v-frescura').hidden = v !== 'frescura';
     document.getElementById('v-usuarios').hidden = v !== 'usuarios';
     if (v === 'mapa') { mapa.invalidateSize(); panel(); restilar(); }
     if (v === 'ocupacion') vistaOcupacion();
     if (v === 'skus') vistaSkus();
     if (v === 'abc') vistaAbc();
     if (v === 'recepcion') vistaRecepcion();
+    if (v === 'frescura') vistaFrescura();
     if (v === 'usuarios') vistaUsuarios();
   }
 
