@@ -167,6 +167,7 @@
   var yo = null;
   var NOMBRE_ROL = { supervisor: 'Supervisor', lider: 'Líder', analista: 'Analista', operario: 'Operario' };
   function cargarDeposito() {
+    fb.get('deposito/maestro').then(function (v) { if (v && v.sku) { maestro = v; guardar('ldDepMaestro', v); } }).catch(function () {});
     Promise.all([fb.get('deposito/layout'), fb.get('deposito/dias/' + HOY), fb.get('deposito/asig'), fb.get('deposito/skus', '&shallow=true')]).then(function (r) {
       if (r[0] && r[0].bloques) { layout = r[0]; guardar('ldDepLayout', layout); }
       var arranque = r[1] && r[1].pos ? Promise.resolve(null) : arrastrarDia();
@@ -242,6 +243,7 @@
     buscar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
     ingreso: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0-4-4m4 4 4-4"/><path d="M4 17v3h16v-3"/></svg>',
     rot: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12a8 8 0 0 1 14-5.3L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-14 5.3L4 15"/><path d="M4 20v-5h5"/></svg>',
+    scan: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><rect x="8" y="8" width="8" height="8"/></svg>',
     abast: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="12" width="7" height="8"/><rect x="14" y="4" width="7" height="16"/><path d="M6 9V6h8M11 3l3 3-3 3"/></svg>'
   };
   function barra(titulo, conVolver, destino) {
@@ -315,6 +317,140 @@
       .sort(function (a, b) { return a.p - b.p || libre(b.k) - libre(a.k); }).map(function (x) { return x.k; });
   }
 
+  // ---------- escanear QR (frentes de estiba y carteles de posición) ----------
+  // Frente de estiba: LTW1|E|<estiba>|<pallet>|<de N>|<SKU>|<vto>|<lote>   ·   Posición: LTW1|P|<bloque>|<fila-col>
+  // Usa el lector nativo del celular (Chrome en Android) y, si no está, jsQR.
+  var JSQR = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';
+  var maestro = leer('ldDepMaestro', null);
+  function bloqueoDe(s, v) {
+    var m = maestro && maestro.sku && maestro.sku[String(s)];
+    if (!v || !m || m[7] == null) return '';
+    var d = new Date(v + 'T12:00:00'); d.setDate(d.getDate() - m[7]); return d.toISOString().slice(0, 10);
+  }
+  function leerCodigo(t) {
+    t = String(t || '').trim(); var p = t.split('|');
+    if (p[0] === 'LTW1' && p[1] === 'P' && p.length >= 4) return { tipo: 'pos', k: p[2] + '|' + p[3] };
+    if (p[0] === 'LTW1' && p[1] === 'E' && p.length >= 6) return { tipo: 'estiba', id: p[2], n: +p[3], N: +p[4], s: p[5], v: p[6] || '', l: p[7] || '' };
+    if (/^\d{2,7}$/.test(t)) return { tipo: 'sku', s: t };
+    return null;
+  }
+  function cargarJsQR(cb) {
+    if (window.jsQR) return cb();
+    var s = document.createElement('script'); s.src = JSQR; s.onload = cb;
+    s.onerror = function () { aviso('No se pudo cargar el lector de QR (sin internet). Usá "Escribir el código".', 'err'); };
+    document.head.appendChild(s);
+  }
+  function escanear(titulo, alLeer, opc) {
+    opc = opc || {};
+    cerrarHoja();
+    var cap = document.createElement('div'); cap.className = 'scan';
+    cap.innerHTML = '<div class="scan-top"><b>' + esc(titulo) + '</b><button class="btn sec peq" data-x>Cancelar</button></div>' +
+      '<video playsinline muted autoplay></video><div class="scan-marco"></div>' +
+      '<div class="scan-pie">' + (opc.plano ? '<button class="btn sec peq" data-plano>Elegir en el plano</button>' : '') + '<button class="btn sec peq" data-man>Escribir el código</button></div>';
+    document.body.appendChild(cap);
+    var video = cap.querySelector('video'), stream = null, vivo = true, det = null;
+    var cv = document.createElement('canvas'), c2 = cv.getContext('2d', { willReadFrequently: true });
+    var cerrar = function () { vivo = false; if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); cap.remove(); };
+    var listo = function (txt) { if (!vivo) return; cerrar(); if (navigator.vibrate) navigator.vibrate(60); alLeer(txt); };
+    cap.querySelector('[data-x]').onclick = cerrar;
+    cap.querySelector('[data-man]').onclick = function () { var t = prompt('Escribí el código de la posición, del frente o el SKU'); if (t) listo(t.trim()); };
+    var bp = cap.querySelector('[data-plano]'); if (bp) bp.onclick = function () { cerrar(); opc.plano(); };
+    var nativo = function () {
+      if (!vivo) return;
+      det.detect(video).then(function (r) { if (r && r.length) listo(r[0].rawValue); else setTimeout(nativo, 120); }).catch(function () { setTimeout(nativo, 300); });
+    };
+    var conJs = function () {
+      if (!vivo) return;
+      if (video.readyState >= 2 && video.videoWidth) {
+        var w = Math.min(960, video.videoWidth), h = Math.round(video.videoHeight * w / video.videoWidth);
+        cv.width = w; cv.height = h; c2.drawImage(video, 0, 0, w, h);
+        var d = c2.getImageData(0, 0, w, h), r = window.jsQR(d.data, w, h, { inversionAttempts: 'dontInvert' });
+        if (r && r.data) return listo(r.data);
+      }
+      setTimeout(conJs, 180);
+    };
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { aviso('Este navegador no deja usar la cámara. Usá "Escribir el código".', 'err'); return; }
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false }).then(function (s) {
+      if (!vivo) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
+      stream = s; video.srcObject = s; var pl = video.play(); if (pl && pl.catch) pl.catch(function () {});
+      if ('BarcodeDetector' in window) {
+        try { det = new window.BarcodeDetector({ formats: ['qr_code'] }); return nativo(); } catch (e) { /* sigue con jsQR */ }
+      }
+      cargarJsQR(conJs);
+    }, function (e) { aviso('No pude abrir la cámara: ' + e.message + '. Revisá el permiso de cámara del navegador.', 'err'); });
+  }
+  // escanear una posición (con la opción de elegirla en el plano)
+  function pedirPosicion(titulo, opciones, alElegir) {
+    escanear(titulo, function (t) {
+      var c = leerCodigo(t);
+      if (!c || c.tipo !== 'pos' || !existe(c.k)) { aviso('Escaneá el cartel QR de una posición.', 'err'); return; }
+      alElegir(c.k);
+    }, { plano: function () { elegirPosicion(titulo, opciones, alElegir); } });
+  }
+  function escanearAlgo() {
+    escanear('Escaneá un frente de estiba o una posición', function (t) {
+      var c = leerCodigo(t);
+      if (!c) return aviso('Ese QR no es de LoToWarehouse.', 'err');
+      if (c.tipo === 'pos') { if (!existe(c.k)) return aviso('Esa posición no está en el layout.', 'err'); return hojaPosicion(c.k); }
+      if (c.tipo === 'estiba') return hojaEstiba(c);
+      ir('buscar', { sku: c.s });
+    });
+  }
+  // dónde está hoy ese pallet: lo registrado al escanearlo o, si no, las posiciones con ese SKU y vencimiento
+  function hojaEstiba(e) {
+    var item = { s: e.s, v: e.v, l: e.l };
+    var pintar = function (reg) {
+      reg = reg || {};
+      var ing = reg.ing && reg.ing[e.n] ? deFb(reg.ing[e.n]) : '';
+      var donde = todas().filter(function (x) { return itemsDe(x.k).some(function (i) { return i.s === e.s && (i.v || '') === (e.v || '') && +i.p > 0; }); }).map(function (x) { return x.k; });
+      if (ing && donde.indexOf(ing) < 0) ing = '';
+      var bloq = bloqueoDe(e.s, e.v), dB = bloq ? diasHasta(bloq) : null;
+      var viejos = stockSku(e.s).filter(function (x) { return x.i.v && e.v && x.i.v < e.v; });
+      var h = '<h2>' + esc(e.s) + ' · pallet ' + e.n + (e.N ? ' de ' + e.N : '') + '</h2><p class="sub">' + esc(desc(e.s)) + '</p>' +
+        '<div style="margin:6px 0 4px"><div><b>' + vtoHtml(e.v) + '</b>' + (e.l ? ' · lote ' + esc(e.l) : '') +
+        (bloq ? '<div class="sub">Bloqueo ' + esc(fdia(bloq)) + (dB < 0 ? ' · <b style="color:var(--rojo)">YA BLOQUEADO para despacho</b>' : dB <= 30 ? ' · <b style="color:var(--rojo)">en ' + dB + ' días</b>' : ' · en ' + dB + ' días') + '</div>' : '') +
+        (reg.tr ? '<div class="sub">TR ' + esc(reg.tr) + (reg.planta ? ' · ' + esc(reg.planta) : '') + '</div>' : '') + '</div></div>' +
+        (viejos.length ? '<div class="alerta"><b>FEFO:</b> hay ' + viejos.reduce(function (t, x) { return t + (+x.i.p || 0); }, 0) + ' pallets más viejos de este SKU (vto ' + esc(fdia(viejos[0].i.v)) + ' en ' + esc(nombre(viejos[0].k)) + '). Esos salen primero.</div>' : '') +
+        (ing ? '<p class="sub">Este pallet está en <b>' + esc(nombre(ing)) + '</b>.</p>' : donde.length ? '<p class="sub">Hay pallets de este SKU y vencimiento en: ' + donde.slice(0, 4).map(function (k) { return '<b>' + esc(nombre(k)) + '</b>'; }).join(', ') + '</p>' : '<p class="sub">Todavía no está ubicado en el depósito.</p>') +
+        '<div class="fila" style="margin-top:10px">' + (!ing ? '<button class="btn prim" data-a="guardar">Guardar (escanear posición)</button>' : '') +
+        ((ing || donde.length) ? '<button class="btn ' + (ing ? 'prim' : 'sec') + '" data-a="mover">Mover (escanear destino)</button>' : '') + '</div>' +
+        '<div class="fila" style="margin-top:8px">' + ((ing || donde.length) ? '<button class="btn sec" data-a="mapa">Ver en el plano</button>' : '') + '<button class="btn sec" data-a="cerrar">Cerrar</button></div>';
+      abrirHoja(h);
+      var sug = (reg.sug || []).map(deFb).filter(existe);
+      var opc = { sku: e.s, sugeridas: sug.length ? sug.concat(destinosPara(e.s)) : destinosPara(e.s) };
+      var g = $hoja.querySelector('[data-a=guardar]');
+      if (g) g.onclick = function () {
+        pedirPosicion('¿Dónde dejás el pallet ' + e.n + '?', opc, function (k) {
+          ingresar([{ k: k, n: 1 }], item, { estiba: e.id, pal: e.n }).then(function () {
+            marcarEstiba(e, k);
+            aviso('Pallet ' + e.n + (e.N ? '/' + e.N : '') + ' (' + e.s + ') guardado en ' + nombre(k) + (catDe(k) && catDe(k) !== claseEst(e.s) && claseEst(e.s) ? ' (es clase ' + claseEst(e.s) + ' y la posición es ' + catDe(k) + ')' : ''), 'ok');
+          }, function (x) { aviso(x.message, 'err'); });
+        });
+      };
+      var mv = $hoja.querySelector('[data-a=mover]');
+      if (mv) mv.onclick = function () {
+        var de = ing || donde[0];
+        pedirPosicion('¿A dónde movés el pallet ' + e.n + '?', opc, function (a) {
+          mover(de, a, item, 1).then(function () { marcarEstiba(e, a); aviso('Movido de ' + nombre(de) + ' a ' + nombre(a) + '.', 'ok'); }, function (x) { aviso(x.message, 'err'); });
+        });
+      };
+      var mp = $hoja.querySelector('[data-a=mapa]'); if (mp) mp.onclick = function () { ir('mapa', { ver: ing || donde[0], marcar: e.s }); };
+      $hoja.querySelector('[data-a=cerrar]').onclick = cerrarHoja;
+    };
+    pintar(estibasLoc[e.id]);
+    if (fb && fb.sesion()) fb.get('deposito/estibas/' + e.id).then(function (r) { if (r) { var loc = estibasLoc[e.id] || {}; r.ing = Object.assign({}, r.ing || {}, loc.ing || {}); estibasLoc[e.id] = r; if (!$hoja.hidden) pintar(r); } }).catch(function () {});
+  }
+  var estibasLoc = {};
+  function claseEst(s) { var a = abcPub && abcPub.articulos[String(s)]; return a ? a.e || '' : ''; }
+  function marcarEstiba(e, k) {
+    var r = estibasLoc[e.id] || (estibasLoc[e.id] = {}); r.ing = r.ing || {}; r.ing[e.n] = aFb(k);
+    if (fb && fb.sesion()) { var u = {}; u[e.n] = aFb(k); fb.encolar('patch', 'deposito/estibas/' + e.id + '/ing', u); }
+  }
+  // clase ABC de estibas (la publica el Tablero Depósito), para avisar si se guarda en una zona que no le corresponde
+  var abcPub = leer('ldDepAbcProd', null);
+  fetch('https://firestore.googleapis.com/v1/projects/planificador-logistica-total/databases/(default)/documents/deposito_publico/abc_vigente', { cache: 'no-store' })
+    .then(function (r) { return r.ok ? r.json() : null; }).then(function (j) { if (j && j.fields && j.fields.json) { abcPub = JSON.parse(j.fields.json.stringValue); guardar('ldDepAbcProd', { mes: abcPub.mes, generado: abcPub.generado, articulos: abcPub.articulos }); } }).catch(function () {});
+
   // ---------- pantallas ----------
   function render() {
     cerrarHoja();
@@ -352,6 +488,7 @@
     $app.innerHTML = barra('Depósito CD Neuquén') + '<div class="cuerpo">' +
       '<div class="ocup"><div class="big">' + p.toLocaleString('es-AR') + '%</div><div class="med"><i style="width:' + Math.min(100, p) + '%"></i></div><span>' + r.pal + ' de ' + r.cap + ' pallets · ' + r.posOc + ' de ' + r.posT + ' posiciones</span></div>' +
       '<div class="menu">' +
+      '<button class="mbtn ancho prim" id="b-scan">' + ICON.scan + '<div><b>Escanear QR</b><span>Frente de estiba o cartel de posición</span></div></button>' +
       '<button class="mbtn" data-ir="mapa">' + ICON.mapa + '<div><b>Ver depósito</b><span>Plano con ocupación y ABC</span></div></button>' +
       '<button class="mbtn" data-ir="buscar">' + ICON.buscar + '<div><b>Buscar SKU</b><span>Dónde está y cuánto hay</span></div></button>' +
       '<button class="mbtn prim" data-ir="ingreso">' + ICON.ingreso + '<div><b>Ingreso</b><span>Recibir pallets y ubicarlos</span></div></button>' +
@@ -365,6 +502,7 @@
         return '<li><span class="tipo ' + m.tipo + '">' + (nom[m.tipo] || m.tipo) + '</span><span>' + txt + '</span><span class="hora">' + hora(m.t) + '<br>' + esc(m.u) + '</span></li>';
       }).join('') + '</ul>' : '<p class="sub">Todavía no hay movimientos hoy.</p>') + '</div>' +
       '<button class="btn sec" id="salir">Salir (' + esc(usuario()) + ')</button></div>';
+    document.getElementById('b-scan').onclick = escanearAlgo;
     document.getElementById('salir').onclick = function () { escuchas.forEach(function (e) { e.cerrar(); }); fb.salir(); yo = null; render(); };
   }
 
@@ -429,7 +567,9 @@
       (asig[k] ? ' · frente de ' + esc(asig[k]) : '') + (c ? ' · contada el ' + new Date(c.t).toLocaleDateString('es-AR') : '') + '</p>' +
       (it.length ? it.map(function (i) { return '<div class="pos"><span class="cat ' + catDe(k) + '"></span><div><b>' + esc(i.s) + '</b> ' + vtoHtml(i.v) + '<div class="sub">' + esc(desc(i.s)) + (i.l ? ' · lote ' + esc(i.l) : '') + '</div></div><div class="n">' + i.p + '<small>pallets</small></div></div>'; }).join('') : '<p class="vacio">Posición vacía</p>') +
       '<div class="fila" style="margin-top:10px"><button class="btn prim" data-a="ing">Ingresar acá</button>' + (it.length ? '<button class="btn sec" data-a="mov">Mover desde acá</button>' : '') + '</div>' +
+      (esCancha(k) ? '<div class="fila" style="margin-top:8px"><button class="btn prim" data-a="abast">Abastecer este frente</button></div>' : '') +
       '<div class="fila" style="margin-top:8px"><button class="btn sec" data-a="cont">Contar</button><button class="btn sec" data-a="cerrar">Cerrar</button></div>');
+    var ab = $hoja.querySelector('[data-a=abast]'); if (ab) ab.onclick = function () { ir('mover', { a: k, tipo: 'abast', volver: 'abastecer' }); };
     $hoja.querySelector('[data-a=ing]').onclick = function () { ir('ingreso', { destinos: [{ k: k, n: 1 }], fijo: true }); };
     var mv = $hoja.querySelector('[data-a=mov]'); if (mv) mv.onclick = function () { ir('mover', { de: k }); };
     $hoja.querySelector('[data-a=cont]').onclick = function () { ir('inventario', { cola: [k], i: 0, suelto: true }); };
