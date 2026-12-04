@@ -1,8 +1,8 @@
 /* LoToWarehouse móvil: guarda la app para que abra sin señal. Primero la red (última versión),
    si no hay, la copia guardada. Los datos de Firebase no pasan por acá. */
-const CACHE = 'lotowarehouse-movil-ing1204';
+const CACHE = 'lotowarehouse-movil-fr1204';
 const BASICO = ['./', './index.html', './movil.js', './movil.css', './manifest.webmanifest', './icono-192.png',
-  '../lt-firebase.js', '../firebase-config.js', '../semilla.js', '../skus.json', '../vendor/leaflet/leaflet.js', '../vendor/leaflet/leaflet.css'];
+  '../lt-firebase.js', '../firebase-config.js', '../semilla.js', '../logos.js', '../skus.json', '../vendor/leaflet/leaflet.js', '../vendor/leaflet/leaflet.css'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(BASICO)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
