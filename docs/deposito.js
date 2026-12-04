@@ -194,7 +194,8 @@
   // Los bloques con uso (alero de litro / pulmón de lata) solo reciben ese tipo de producto.
   var MUELLE = { x: 31, y: -12 };
   function datoAbc(s) { return abcProd && s ? abcProd.articulos[String(s).trim()] || abcProd.articulos[String(+s)] || null : null; }
-  function usoDe(f) { f = String(f || '').toUpperCase(); return /LATA/.test(f) ? 'lata' : /(^|\D)(1000|970|975)(\D|$)|\b1 ?L(T|TS)?\b/.test(f) ? 'litro' : ''; }
+  // litro = cerveza retornable de litro en vidrio (va al alero); lata = cualquier lata
+  function usoDe(f) { f = String(f || '').toUpperCase(); return /LATA/.test(f) ? 'lata' : /\b(1000|970|975) ?CC VIDRIO\b/.test(f) && !/APERITIVO|NO APLICABLE/.test(f) ? 'litro' : ''; }
   function plan() {
     if (!abcProd) return null;
     var res = {}, canchas = {}, centro = function (b, c) { return { x: b.x + (c.c + 0.5) * b.cw, y: b.y + (c.f + 0.5) * b.ch }; };
