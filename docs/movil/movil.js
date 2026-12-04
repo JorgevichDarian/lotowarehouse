@@ -455,6 +455,7 @@
   // Registrar la estiba e imprimir los frentes NO suma stock: cada pallet entra al depósito cuando se escanea su frente
   // y la posición donde queda. Hasta entonces figura en "Pendientes de ubicar".
   var QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
+  var LOGOS = window.LTW_LOGOS || {};
   var recDef = leer('ldDepRecMov', { planta: 'QUILMES' });
   function maestroDe(s) { var m = maestro && maestro.sku && maestro.sku[String(s)]; return m ? { neg: m[0], bp: m[1], ap: m[2], pi: m[3], bpiso: m[4], kg: m[5], vu: m[6], bd: m[7] } : null; }
   function bultosPallet(s) { var m = maestroDe(s); return (m && m.bp) || (skus[s] && +skus[s].bp) || 0; }
@@ -464,7 +465,7 @@
     var n = Math.max(1, Math.round(+c.n || 0)), m = maestroDe(c.sku), id = 'E' + Date.now().toString(36).toUpperCase(), sug = [];
     repartir(c.sku, n).forEach(function (d) { for (var i = 0; i < d.n; i++) sug.push(d.k); });
     var e = { id: id, s: c.sku, d: desc(c.sku), v: c.v || '', l: c.l || '', n: n, b: +c.b || bultosPallet(c.sku) * n || 0, remito: c.r || '',
-      planta: c.planta || '', tr: c.tr || '', chofer: c.chofer || '', verif: c.verif || '', recib: c.recib || '',
+      planta: c.planta || '', tr: c.tr || '', chofer: c.chofer || '', verif: c.verif || '', recib: c.recib || '', com: c.com || '',
       t: Date.now(), dia: HOY, u: usuario(), bloq: bloqueoDe(c.sku, c.v), cl: claseEst(c.sku),
       neg: m ? m.neg : '', ap: m ? m.ap : '', bp: bultosPallet(c.sku) || '', pi: m ? m.pi : '', bpiso: m ? m.bpiso : '', kg: m ? m.kg : '',
       cond: maestro && maestro.cond ? maestro.cond[c.sku] || '' : '', sug: sug.map(aFb) };
@@ -476,11 +477,13 @@
   }
   var CSS_FRENTE = '@page{size:A4 portrait;margin:6mm}*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#000}' +
     '.hoja{height:284mm;display:flex;flex-direction:column;justify-content:space-between;page-break-after:always}.hoja:last-child{page-break-after:auto}' +
-    '.fr{height:139mm;border:2px solid #000;display:grid;grid-template-columns:38mm 1fr 44mm;grid-template-rows:9mm 16mm 1fr;font-size:3.2mm}' +
+    '.fr{height:139mm;border:2px solid #000;display:grid;grid-template-columns:38mm 1fr 44mm;grid-template-rows:12mm 16mm 1fr;font-size:3.2mm}' +
+    '.top .lg{padding:.5mm 1.5mm;align-items:center}.top .lg img{height:10.5mm;display:block}.fr.fres{border:1.4mm solid #C00}.fres .top{background:#C00;color:#fff}.fres .top div{border-color:#fff}' +
     '.corte{border-top:1px dashed #888;height:0}.top{grid-column:1/4;display:flex;border-bottom:1px solid #000}.top div{padding:1mm 2mm;border-right:1px solid #000;display:flex;flex-direction:column;justify-content:center}.top div:last-child{border:0;margin-left:auto}' +
     '.top b{font-size:4mm}.prod{grid-column:2/4;background:#000;color:#fff;font-weight:700;font-size:7.5mm;display:flex;align-items:center;padding:0 3mm;overflow:hidden;white-space:nowrap}' +
     '.izq{grid-row:2/4;border-right:1px solid #000;padding:1.5mm;display:flex;flex-direction:column;gap:1.4mm}.izq .k{font-size:2.6mm;font-weight:700;text-decoration:underline}.izq .v{border:1px solid #000;text-align:center;font-weight:700;font-size:4.5mm;padding:.4mm}' +
-    '.cen{display:grid;grid-template-rows:auto auto auto 1fr;border-right:1px solid #000}.fila{display:flex;align-items:center;border-bottom:1px solid #000;min-height:18mm}.fila .et{width:24mm;font-weight:700;font-size:4.2mm;padding-left:2mm}' +
+    '.fila.com{min-height:15mm;align-items:stretch}.fila.com .et{font-size:3.3mm;display:flex;align-items:center}.fila.com .txt{flex:1;font-weight:700;font-size:4.2mm;line-height:1.2;padding:1mm 2mm;border-left:1px solid #000;display:flex;align-items:center}.fila.com.alerta .txt{background:#C00;color:#fff}' +
+    '.cen{display:grid;grid-template-rows:auto auto auto auto 1fr;border-right:1px solid #000}.fila{display:flex;align-items:center;border-bottom:1px solid #000;min-height:18mm}.fila .et{width:24mm;font-weight:700;font-size:4.2mm;padding-left:2mm}' +
     '.fila .gr{flex:1;background:#000;color:#fff;font-weight:700;font-size:14mm;text-align:center;line-height:1.05}.fila .gr.blanco{background:#fff;color:#000}' +
     '.der{display:flex;flex-direction:column}.der .c{border-bottom:1px solid #000;padding:1.2mm 2mm}.der .c b{display:block;font-size:5mm}.der .c small{font-size:2.6mm;font-weight:700;text-decoration:underline}' +
     '.alm{font-size:16mm!important;text-align:center}.qr{flex:1;display:flex;align-items:center;justify-content:center;padding:1.5mm}.qr svg{width:36mm;height:36mm}' +
@@ -488,17 +491,18 @@
   function frenteHtml(e, i, svg) {
     var sk = e.sug && e.sug[i - 1] ? deFb(e.sug[i - 1]) : '', sug = sk && existe(sk) ? nombre(sk) : '';
     var dB = e.bloq ? diasHasta(e.bloq) : null;
-    return '<div class="fr">' +
-      '<div class="top"><div><small>FRENTE DE ESTIBA</small><b>' + esc(e.neg || '') + '</b></div><div><small>INGRESO AL CD</small><b>' + esc(new Date(e.t).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' })) + '</b></div>' +
-      '<div><small>PL. ORIGEN</small><b>' + esc(e.planta || '–') + '</b></div><div><small>VERIFICÓ</small><b>' + esc(e.verif || '') + '</b></div><div><small>ESTIBA</small><b>' + esc(e.id) + '</b></div></div>' +
+    return '<div class="fr' + (e.fres ? ' fres' : '') + '">' +
+      '<div class="top"><div class="lg">' + (LOGOS.lt ? '<img src="' + LOGOS.lt + '" alt="Logística Total">' : '') + '</div><div><small>' + (e.fres ? 'PLANILLA SKU FRESCURA' : 'FRENTE DE ESTIBA') + '</small><b>' + esc(e.neg || '') + '</b></div><div><small>' + (e.fres ? 'EMITIDA' : 'INGRESO AL CD') + '</small><b>' + esc(new Date(e.t).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' })) + '</b></div>' +
+      '<div><small>PL. ORIGEN</small><b>' + esc(e.planta || '–') + '</b></div><div><small>VERIFICÓ</small><b>' + esc(e.verif || '') + '</b></div><div><small>ESTIBA</small><b>' + esc(e.id) + '</b></div><div class="lg">' + (LOGOS.dpo ? '<img src="' + LOGOS.dpo + '" alt="DPO">' : '') + '</div></div>' +
       '<div class="izq"><div class="k">PALLET</div><div class="v" style="font-size:7mm">' + i + '/' + e.n + '</div><div class="k">APILABILIDAD</div><div class="v">' + esc(e.ap || '–') + '</div>' +
       '<div class="k">BUL X PALLET</div><div class="v">' + esc(e.bp || '–') + '</div><div class="k">PISOS</div><div class="v">' + esc(e.pi || '–') + '</div><div class="k">BUL X PISO</div><div class="v">' + esc(e.bpiso || '–') + '</div>' +
       '<div class="k">PESO</div><div class="v">' + (e.kg ? esc(Number(e.kg).toLocaleString('es-AR')) + ' kg' : '–') + '</div><div class="k">RECIBIÓ</div><div class="v" style="font-size:3.4mm">' + esc(e.recib || '') + '</div></div>' +
       '<div class="prod">' + esc(e.d || '') + '</div>' +
       '<div class="cen"><div class="fila"><span class="et">SKU</span><span class="gr">' + esc(e.s) + '</span></div>' +
       '<div class="fila"><span class="et">VTO</span><span class="gr">' + esc(fLarga(e.v)) + '</span></div>' +
-      '<div class="fila"><span class="et">BLOQUEO</span><span class="gr' + (dB != null && dB < 0 ? ' bloqueado' : ' blanco') + '">' + esc(e.bloq ? fLarga(e.bloq) : '–') + '</span></div>' +
-      '<div class="pie">' + (sug ? 'Posición sugerida: <span class="sug">' + esc(sug) + '</span>' : 'Posición: a definir') + (e.l ? ' · Lote ' + esc(e.l) : '') + (e.tr ? ' · TR ' + esc(e.tr) : '') + (e.chofer ? ' · Chofer ' + esc(e.chofer) : '') +
+      '<div class="fila"><span class="et">BLOQUEO</span><span class="gr' + (dB != null && (dB < 0 || e.fres) ? ' bloqueado' : ' blanco') + '">' + esc(e.bloq ? fLarga(e.bloq) : '–') + '</span></div>' +
+      '<div class="fila com' + (e.fres ? ' alerta' : '') + '"><span class="et">COMENTARIO</span><span class="txt">' + esc(e.com || '') + '</span></div>' +
+      '<div class="pie">' + (sug ? (e.fres ? 'Posición: ' : 'Posición sugerida: ') + '<span class="sug">' + esc(sug) + '</span>' : 'Posición: a definir') + (e.l ? ' · Lote ' + esc(e.l) : '') + (e.tr ? ' · TR ' + esc(e.tr) : '') + (e.chofer ? ' · Chofer ' + esc(e.chofer) : '') +
       (e.cond ? '<div class="cond">' + esc(e.cond) + '</div>' : '') + '</div></div>' +
       '<div class="der"><div class="c"><small>BULTOS</small><b>' + esc(e.b || '–') + '</b></div><div class="c"><small>SEMANA BLOQUEO</small><b>' + (e.bloq ? semanaIso(e.bloq) : '–') + '</b></div>' +
       '<div class="c"><small>ALMACENAMIENTO</small><b class="alm">' + esc(e.cl || '–') + '</b></div><div class="qr">' + (svg || '') + '</div></div></div>';
@@ -741,7 +745,8 @@
         (viejos.length ? '<div class="alerta"><b>FEFO:</b> ya hay pallets con vencimiento más viejo (' + esc(fdia(viejos[0].i.v)) + ' en ' + esc(nombre(viejos[0].k)) + ').</div>' : '') +
         '<div class="dos"><label class="campo">Bultos<input id="i-b" type="number" inputmode="numeric" value="' + esc(c.b || (bpp && +c.n ? bpp * c.n : '')) + '"></label><label class="campo">Planta origen<input id="i-planta" value="' + esc(c.planta || '') + '"></label></div>' +
         '<div class="dos"><label class="campo">TR<input id="i-tr" inputmode="numeric" value="' + esc(c.tr || '') + '"></label><label class="campo">Chofer<input id="i-chofer" value="' + esc(c.chofer || '') + '"></label></div>' +
-        '<div class="dos"><label class="campo">Verificó<input id="i-verif" value="' + esc(c.verif || '') + '"></label><label class="campo">Recibió<input id="i-recib" value="' + esc(c.recib || '') + '"></label></div></div>';
+        '<div class="dos"><label class="campo">Verificó<input id="i-verif" value="' + esc(c.verif || '') + '"></label><label class="campo">Recibió<input id="i-recib" value="' + esc(c.recib || '') + '"></label></div>' +
+        '<label class="campo">Comentario (sale grande en el frente)<input id="i-com" maxlength="120" value="' + esc(c.com || '') + '"></label></div>';
       if (c.modo !== 'directo') {
         h += '<button class="btn prim" id="i-frentes"' + (+c.n > 0 && c.v ? '' : ' disabled') + '>Registrar e imprimir frentes con QR</button>' +
           '<p class="sub chico" style="margin:6px 2px 10px">' + (+c.n > 0 && c.v ? 'El stock se suma cuando escaneás cada frente y la posición donde lo dejás.' : 'Completá pallets y vencimiento.') + '</p>' +
@@ -762,7 +767,7 @@
     $app.innerHTML = h + '</div>';
     enlazarSku(function (v) { c.sku = v; c.destinos = null; c.b = ''; render(); }, function () { c.sku = null; c.destinos = null; render(); });
     if (!c.sku) { pintarPendientes(); document.getElementById('i-sku').focus(); return; }
-    ['b', 'planta', 'tr', 'chofer', 'verif', 'recib'].forEach(function (f) { document.getElementById('i-' + f).onchange = function (e) { c[f] = e.target.value.trim(); }; });
+    ['b', 'planta', 'tr', 'chofer', 'verif', 'recib', 'com'].forEach(function (f) { document.getElementById('i-' + f).onchange = function (e) { c[f] = e.target.value.trim(); }; });
     var bf = document.getElementById('i-frentes');
     if (bf) bf.onclick = function () {
       bf.disabled = true;
