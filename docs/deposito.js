@@ -250,7 +250,7 @@
     lista.forEach(function (f) {
       for (var i = 0, n = 0; i < libre.length && n < f.q; ) {
         var l = libre[i];
-        if (!l.uso || l.uso === f.uso) { res[l.k] = { cods: f.cods.slice(0, 3), f: f.f, cl: f.cl, tipo: 'alm' }; libre.splice(i, 1); n++; usados++; }
+        if (!l.uso || l.uso === f.uso) { res[l.k] = { cods: f.cods.slice(0, 3), f: f.f, cl: f.cl, tipo: 'alm', d: l.d }; libre.splice(i, 1); n++; usados++; }
         else i++;
       }
     });
@@ -843,6 +843,208 @@
     document.body.appendChild(a); a.click(); a.remove();
   }
 
+  // ---------- Recepción: frente de estiba con QR, y carteles de posición ----------
+  // El maestro de estibas sale del Excel del frente de estiba (hoja "Maestro sku" y "Cond. Específicas MKT PLACE"):
+  // se sube desde la pestaña SKUs y queda en deposito/maestro para la web y el celular.
+  var maestro = leer('ldDepMaestro', null); // { sku: { cod: [negocio, bultosPallet, apil, pisos, bultosPiso, kgPallet, vidaUtil, diasBloqueo] }, cond: { cod: texto }, cargado, archivo }
+  var estibasHoy = leer('ldDepEstibas', {});
+  var QR_LIB = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
+  function datoMaestro(s) {
+    var m = maestro && maestro.sku && maestro.sku[String(s).trim()];
+    return m ? { neg: m[0], bp: m[1], ap: m[2], pi: m[3], bpiso: m[4], kg: m[5], vu: m[6], bd: m[7] } : null;
+  }
+  function sumarDias(d, n) { var x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); }
+  function semanaIso(d) { var x = new Date(d + 'T12:00:00'), dia = (x.getDay() + 6) % 7; x.setDate(x.getDate() - dia + 3); var p = new Date(x.getFullYear(), 0, 4); return 1 + Math.round(((x - p) / 864e5 - 3 + (p.getDay() + 6) % 7) / 7); }
+  function fLarga(d) { if (!d) return '–'; var p = d.split('-'), m = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic']; return +p[2] + '-' + m[+p[1] - 1] + '-' + p[0].slice(2); }
+  function bloqueoDe(s, v) { var m = datoMaestro(s); return v && m && m.bd != null ? sumarDias(v, -m.bd) : ''; }
+  function importarMaestro(f) {
+    aviso('Leyendo el Excel…');
+    cargarXlsx(function (XLSX) {
+      var r = new FileReader();
+      r.onload = function () {
+        try {
+          var wb = XLSX.read(r.result, { type: 'array' });
+          var hoja = wb.Sheets['Maestro sku'];
+          if (!hoja) return aviso('El archivo no tiene la hoja "Maestro sku".');
+          var filas = XLSX.utils.sheet_to_json(hoja, { header: 1, raw: true }), enc = -1;
+          for (var i = 0; i < 10 && enc < 0; i++) if (String((filas[i] || [])[0] || '').toLowerCase().indexOf('cód') === 0 || String((filas[i] || [])[0] || '').toLowerCase().indexOf('cod') === 0) enc = i;
+          if (enc < 0) enc = 1;
+          var n2 = function (v) { v = parseFloat(String(v == null ? '' : v).replace(',', '.')); return isFinite(v) ? Math.round(v * 1e4) / 1e4 : null; };
+          var sku = {}, n = 0;
+          filas.slice(enc + 1).forEach(function (fl) {
+            var cod = String(fl[0] == null ? '' : fl[0]).trim().replace(/\.0+$/, '');
+            if (!/^\d+$/.test(cod) || sku[cod]) return;   // como el BUSCARV: vale la primera fila de cada código
+            sku[cod] = [String(fl[1] || '').trim(), n2(fl[3]), n2(fl[7]), n2(fl[6]), n2(fl[17]), n2(fl[8]), n2(fl[9]), n2(fl[13])]; n++;
+          });
+          var cond = {}, hc = wb.Sheets['Cond. Específicas MKT PLACE'];
+          if (hc) XLSX.utils.sheet_to_json(hc, { header: 1, raw: true }).slice(1).forEach(function (fl) { var c = String(fl[0] == null ? '' : fl[0]).trim().replace(/\.0+$/, ''); if (/^\d+$/.test(c) && fl[1]) cond[c] = String(fl[1]).trim(); });
+          maestro = { sku: sku, cond: cond, cargado: new Date().toISOString(), archivo: f.name };
+          guardar('ldDepMaestro', maestro);
+          subir('put', 'deposito/maestro', maestro);
+          aviso('Maestro de estibas cargado: ' + n + ' SKUs.');
+          if (vista === 'skus') vistaSkus(); if (vista === 'recepcion') vistaRecepcion();
+        } catch (e) { aviso('No pude leer el Excel: ' + e.message); }
+      };
+      r.readAsArrayBuffer(f);
+    });
+  }
+  // posiciones para guardar los pallets de una estiba: primero las que el plan sugerido le da a esa familia, con lugar;
+  // después posiciones vacías de la categoría de su clase de estibas; en orden de menor recorrido.
+  function posicionesPara(s, n) {
+    var pl = plan() || {}, a = datoAbc(s), fam = a ? a.f : '', cl = a ? a.e || 'C' : 'C';
+    var cands = Object.keys(pl).filter(function (k) { var x = pl[k]; return x.tipo === 'alm' && (fam ? x.f === fam : x.cods.indexOf(String(s)) >= 0); })
+      .sort(function (p, q) { return (pl[p].d || 0) - (pl[q].d || 0); });
+    var lib = function (k) { var b = layout.bloques[k.split('|')[0]]; return Math.max(0, capDe(b, k) - palDe(k)); };
+    var otras = [];
+    Object.keys(layout.bloques).forEach(function (id) { var b = layout.bloques[id]; if (b.tipo === 'cancha') return; celdas(b).forEach(function (c) { if (abcDe(c.k) === cl && !palDe(c.k) && cands.indexOf(c.k) < 0) otras.push(c.k); }); });
+    var r = [], usado = {};
+    cands.concat(otras).forEach(function (k) { var l = lib(k) - (usado[k] || 0); while (l > 0 && r.length < n) { r.push(k); usado[k] = (usado[k] || 0) + 1; l--; } });
+    return r;
+  }
+  function cortoCelda(k) { var p = k.split('|'), b = layout.bloques[p[0]], fc = p[1].split('-'); return (b ? b.nombre.replace(/^Zona /, '') : p[0]) + ' F' + (+fc[0] + 1) + ' P' + (+fc[1] + 1); }
+  var REC = leer('ldDepRecepcion', { planta: 'QUILMES', copias: 2 });
+  function vistaRecepcion() {
+    var el = document.getElementById('v-recepcion'), f = REC;
+    var m = f.s ? datoMaestro(f.s) : null, a = f.s ? datoAbc(f.s) : null, bp = (m && m.bp) || (skus[f.s] && +skus[f.s].bp) || 0;
+    var bloq = bloqueoDe(f.s, f.v), dBloq = bloq ? Math.round((new Date(bloq) - new Date(hoy())) / 864e5) : null;
+    var grupos = {}; Object.keys(layout.bloques).forEach(function (id) { var g = layout.bloques[id].grupo; (grupos[g] = grupos[g] || []).push(id); });
+    el.innerHTML = '<div>' +
+      '<div class="caja-b"><h2>Frente de estiba con QR</h2>' +
+      (!maestro ? '<p class="nota" style="color:#B7791F"><b>Falta el maestro de estibas.</b> Subí el Excel del frente de estiba en la pestaña SKUs (lee la hoja "Maestro sku") para completar apilabilidad, pisos, peso y bloqueo.</p>' : '<p class="nota">Maestro de estibas: ' + Object.keys(maestro.sku || {}).length + ' SKUs (' + esc(maestro.archivo || '') + ', ' + esc(new Date(maestro.cargado).toLocaleDateString('es-AR')) + ').</p>') +
+      '<div class="rec-form">' +
+      '<label class="campo">SKU<input class="inp" id="r-s" list="dl-skus" value="' + esc(f.s || '') + '" placeholder="Código"></label>' +
+      '<label class="campo">Vencimiento<input class="inp" id="r-v" type="date" value="' + esc(f.v || '') + '"></label>' +
+      '<label class="campo">Pallets<input class="inp" id="r-n" type="number" min="1" value="' + esc(f.n || '') + '"></label>' +
+      '<label class="campo">Bultos<input class="inp" id="r-b" type="number" min="0" value="' + esc(f.b || (bp && f.n ? bp * f.n : '')) + '"></label>' +
+      '<label class="campo">Lote (opcional)<input class="inp" id="r-l" value="' + esc(f.l || '') + '"></label>' +
+      '<label class="campo">Planta origen<input class="inp" id="r-planta" value="' + esc(f.planta || '') + '"></label>' +
+      '<label class="campo">TR<input class="inp" id="r-tr" value="' + esc(f.tr || '') + '"></label>' +
+      '<label class="campo">Chofer<input class="inp" id="r-chofer" value="' + esc(f.chofer || '') + '"></label>' +
+      '<label class="campo">Verificó<input class="inp" id="r-verif" value="' + esc(f.verif || '') + '"></label>' +
+      '<label class="campo">Recibió<input class="inp" id="r-recib" value="' + esc(f.recib || '') + '"></label>' +
+      '<label class="campo">Copias por pallet<select class="inp" id="r-copias"><option value="2"' + (f.copias == 2 ? ' selected' : '') + '>2 (una hoja A4 por pallet)</option><option value="1"' + (f.copias == 1 ? ' selected' : '') + '>1 (media hoja por pallet)</option></select></label>' +
+      '</div>' + datalist() +
+      (f.s ? '<div class="rec-res"><b>' + esc(f.s) + ' · ' + esc(descSku(f.s)) + '</b>' +
+        '<span>Clase de estibas: <b>' + esc(a && a.e || '–') + '</b> · picking: <b>' + esc(a && a.p || '–') + '</b></span>' +
+        (m ? '<span>Apilabilidad ' + esc(m.ap) + ' · ' + esc(m.bp) + ' bultos/pallet · ' + esc(m.pi) + ' pisos · ' + esc(m.kg) + ' kg</span>' : '<span style="color:#B7791F">No está en el maestro de estibas</span>') +
+        (bloq ? '<span>Bloqueo: <b>' + fLarga(bloq) + '</b> (semana ' + semanaIso(bloq) + ')' + (dBloq < 0 ? ' · <b style="color:#C0392B">YA BLOQUEADO</b>' : dBloq <= 30 ? ' · <b style="color:#B7791F">en ' + dBloq + ' días</b>' : '') + '</span>' : '') +
+        (maestro && maestro.cond && maestro.cond[f.s] ? '<span style="color:#B7791F">' + esc(maestro.cond[f.s]) + '</span>' : '') +
+        (f.n ? '<span>Posiciones sugeridas: ' + esc(posicionesPara(f.s, +f.n).map(cortoCelda).filter(function (x, i, l) { return l.indexOf(x) === i; }).slice(0, 6).join(' · ') || 'sin lugar libre en su zona') + '</span>' : '') +
+        '</div>' : '') +
+      '<div class="fila-btn"><button type="button" class="btn prim" id="r-imp"' + (f.s && f.v && +f.n > 0 ? '' : ' disabled') + '>Registrar e imprimir frentes</button>' +
+      (estibasHoy.ult ? '<button type="button" class="btn sec" id="r-reimp">Reimprimir la última (' + esc(estibasHoy.ult.s) + ' · ' + estibasHoy.ult.n + ' pallets)</button>' : '') + '</div>' +
+      '<p class="nota">Se abre una hoja lista para imprimir (o "Guardar como PDF"). Cada pallet lleva su propio QR con SKU, vencimiento y número de pallet: en el celular se escanea el frente y después la posición donde se guarda o a donde se mueve.</p></div>' +
+      '<div class="caja-b"><h2>Carteles de posición</h2><p class="nota">Un QR por posición (frente de cancha, posición de piso, alero o rack). Se imprimen una vez y se pegan en el piso, la columna o el cartel de la cancha.</p>' +
+      '<div class="rec-grupos">' + Object.keys(grupos).sort().map(function (g) { return '<label><input type="checkbox" data-g="' + esc(g) + '"> ' + esc(g) + ' <span class="sub">(' + grupos[g].reduce(function (t, id) { return t + celdas(layout.bloques[id]).length; }, 0) + ')</span></label>'; }).join('') + '</div>' +
+      '<div class="fila-btn"><button type="button" class="btn prim" id="r-pos">Imprimir carteles</button></div></div></div>';
+    var campos = { s: 'r-s', v: 'r-v', n: 'r-n', b: 'r-b', l: 'r-l', planta: 'r-planta', tr: 'r-tr', chofer: 'r-chofer', verif: 'r-verif', recib: 'r-recib', copias: 'r-copias' };
+    Object.keys(campos).forEach(function (k) {
+      document.getElementById(campos[k]).onchange = function (e) {
+        var val = e.target.value.trim(); if (REC[k] === val) return;
+        REC[k] = val;
+        if (k === 's' || k === 'n') { var mm = datoMaestro(REC.s), b2 = (mm && mm.bp) || (skus[REC.s] && +skus[REC.s].bp) || 0; if (b2 && +REC.n) REC.b = b2 * +REC.n; }
+        guardar('ldDepRecepcion', REC); setTimeout(vistaRecepcion, 0);
+      };
+    });
+    var bi = document.getElementById('r-imp'); if (bi) bi.onclick = registrarEstiba;
+    var br = document.getElementById('r-reimp'); if (br) br.onclick = function () { imprimirFrentes(estibasHoy.ult); };
+    document.getElementById('r-pos').onclick = function () {
+      var gs = [].slice.call(el.querySelectorAll('[data-g]:checked')).map(function (x) { return x.dataset.g; });
+      if (!gs.length) return aviso('Elegí al menos una cancha o zona.');
+      imprimirCarteles(gs);
+    };
+  }
+  function registrarEstiba() {
+    var f = REC, n = Math.max(1, Math.round(+f.n || 0)), m = datoMaestro(f.s), a = datoAbc(f.s);
+    var id = 'E' + Date.now().toString(36).toUpperCase();
+    var e = { id: id, s: f.s, d: skus[f.s] ? skus[f.s].d : descSku(f.s), v: f.v, l: f.l || '', n: n, b: +f.b || 0, planta: f.planta || '', tr: f.tr || '', chofer: f.chofer || '', verif: f.verif || '', recib: f.recib || '',
+      t: Date.now(), dia: hoy(), u: yo ? yo.usuario : '', bloq: bloqueoDe(f.s, f.v), cl: a ? a.e || '' : '', copias: +f.copias || 2,
+      neg: m ? m.neg : '', ap: m ? m.ap : '', bp: m ? m.bp : (skus[f.s] && +skus[f.s].bp) || '', pi: m ? m.pi : '', bpiso: m ? m.bpiso : '', kg: m ? m.kg : '',
+      cond: maestro && maestro.cond ? maestro.cond[f.s] || '' : '', sug: posicionesPara(f.s, n) };
+    estibasHoy.ult = e; guardar('ldDepEstibas', estibasHoy);
+    var rec = Object.assign({}, e); rec.sug = e.sug.map(function (k) { return k.replace('|', '~'); });
+    subir('put', 'deposito/estibas/' + id, rec);
+    if (!fb || !fb.sesion()) aviso('Sin sesión: el frente se imprime pero la estiba no queda registrada en Firebase.');
+    imprimirFrentes(e);
+    REC.n = ''; REC.b = ''; REC.l = ''; guardar('ldDepRecepcion', REC); vistaRecepcion();
+  }
+  function qrTexto(e, i) { return ['LTW1', 'E', e.id, i, e.n, e.s, e.v || '', e.l || ''].join('|'); }
+  function conQR(cb) {
+    if (window.qrcode) return cb();
+    var sc = document.createElement('script'); sc.src = QR_LIB; sc.onload = cb; sc.onerror = function () { aviso('No se pudo cargar el generador de QR (¿sin internet?).'); };
+    document.head.appendChild(sc);
+  }
+  // abre la ventana enseguida (si no, el navegador la bloquea) y la completa cuando están los QR
+  function abrirImpresion(titulo, css, cuerpo, qrs) {
+    var w = window.open('', '_blank');
+    if (!w) return aviso('El navegador bloqueó la ventana de impresión: permití ventanas emergentes para esta página.');
+    w.document.write('<p style="font-family:sans-serif">Armando los frentes…</p>');
+    conQR(function () {
+      var svg = {};
+      qrs.forEach(function (x) { var q = window.qrcode(0, 'M'); q.addData(x[1]); q.make(); svg[x[0]] = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true }); });
+      var html = cuerpo.replace(/<div class="(qr|qrc)" data-qr="([^"]+)"><\/div>/g, function (m, c, id) { return '<div class="' + c + '">' + (svg[id] || '') + '</div>'; });
+      w.document.open();
+      w.document.write('<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>' + esc(titulo) + '</title><style>' + css + '</style></head><body>' + html +
+        '<script>setTimeout(function(){window.print();},400);<\/script></body></html>');
+      w.document.close();
+    });
+  }
+  var CSS_FRENTE = '@page{size:A4 portrait;margin:6mm}*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#000}' +
+    '.hoja{height:284mm;display:flex;flex-direction:column;justify-content:space-between;page-break-after:always}.hoja:last-child{page-break-after:auto}' +
+    '.fr{height:139mm;border:2px solid #000;display:grid;grid-template-columns:38mm 1fr 44mm;grid-template-rows:9mm 16mm 1fr;font-size:3.2mm}' +
+    '.corte{border-top:1px dashed #888;height:0}.top{grid-column:1/4;display:flex;border-bottom:1px solid #000}.top div{padding:1mm 2mm;border-right:1px solid #000;display:flex;flex-direction:column;justify-content:center}.top div:last-child{border:0;margin-left:auto}' +
+    '.top b{font-size:4mm}.prod{grid-column:2/4;background:#000;color:#fff;font-weight:700;font-size:7.5mm;display:flex;align-items:center;padding:0 3mm;overflow:hidden;white-space:nowrap}' +
+    '.izq{grid-row:2/4;border-right:1px solid #000;padding:1.5mm;display:flex;flex-direction:column;gap:1.4mm}.izq .k{font-size:2.6mm;font-weight:700;text-decoration:underline}.izq .v{border:1px solid #000;text-align:center;font-weight:700;font-size:4.5mm;padding:.4mm}' +
+    '.cen{display:grid;grid-template-rows:auto auto auto 1fr;border-right:1px solid #000}.fila{display:flex;align-items:center;border-bottom:1px solid #000;min-height:18mm}.fila .et{width:24mm;font-weight:700;font-size:4.2mm;padding-left:2mm}' +
+    '.fila .gr{flex:1;background:#000;color:#fff;font-weight:700;font-size:14mm;text-align:center;line-height:1.05}.fila .gr.blanco{background:#fff;color:#000}' +
+    '.der{display:flex;flex-direction:column}.der .c{border-bottom:1px solid #000;padding:1.2mm 2mm}.der .c b{display:block;font-size:5mm}.der .c small{font-size:2.6mm;font-weight:700;text-decoration:underline}' +
+    '.alm{font-size:16mm!important;text-align:center}.qr{flex:1;display:flex;align-items:center;justify-content:center;padding:1.5mm}.qr svg{width:36mm;height:36mm}' +
+    '.pie{padding:1.2mm 2mm;font-size:3.1mm}.pie .sug{font-size:4.2mm;font-weight:700}.pie .cond{background:#FFF3B0;padding:1mm;margin-top:1mm}.bloq{color:#000}.bloqueado{background:#C00!important;color:#fff!important}';
+  function frenteHtml(e, i) {
+    var sug = e.sug && e.sug[i - 1] ? cortoCelda(e.sug[i - 1]) : '';
+    var dB = e.bloq ? Math.round((new Date(e.bloq) - new Date(hoy())) / 864e5) : null;
+    return '<div class="fr">' +
+      '<div class="top"><div><small>FRENTE DE ESTIBA</small><b>' + esc(e.neg || '') + '</b></div><div><small>INGRESO AL CD</small><b>' + esc(new Date(e.t).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' })) + '</b></div>' +
+      '<div><small>PL. ORIGEN</small><b>' + esc(e.planta || '–') + '</b></div><div><small>VERIFICÓ</small><b>' + esc(e.verif || '') + '</b></div><div><small>ESTIBA</small><b>' + esc(e.id) + '</b></div></div>' +
+      '<div class="izq"><div class="k">PALLET</div><div class="v" style="font-size:7mm">' + i + '/' + e.n + '</div><div class="k">APILABILIDAD</div><div class="v">' + esc(e.ap || '–') + '</div>' +
+      '<div class="k">BUL X PALLET</div><div class="v">' + esc(e.bp || '–') + '</div><div class="k">PISOS</div><div class="v">' + esc(e.pi || '–') + '</div><div class="k">BUL X PISO</div><div class="v">' + esc(e.bpiso || '–') + '</div>' +
+      '<div class="k">PESO</div><div class="v">' + (e.kg ? esc(Number(e.kg).toLocaleString('es-AR')) + ' kg' : '–') + '</div><div class="k">RECIBIÓ</div><div class="v" style="font-size:3.4mm">' + esc(e.recib || '') + '</div></div>' +
+      '<div class="prod">' + esc(e.d || '') + '</div>' +
+      '<div class="cen"><div class="fila"><span class="et">SKU</span><span class="gr">' + esc(e.s) + '</span></div>' +
+      '<div class="fila"><span class="et">VTO</span><span class="gr">' + esc(fLarga(e.v)) + '</span></div>' +
+      '<div class="fila"><span class="et">BLOQUEO</span><span class="gr' + (dB != null && dB < 0 ? ' bloqueado' : ' blanco') + '">' + esc(e.bloq ? fLarga(e.bloq) : '–') + '</span></div>' +
+      '<div class="pie">' + (sug ? 'Posición sugerida: <span class="sug">' + esc(sug) + '</span>' : 'Posición: a definir') + (e.l ? ' · Lote ' + esc(e.l) : '') + (e.tr ? ' · TR ' + esc(e.tr) : '') + (e.chofer ? ' · Chofer ' + esc(e.chofer) : '') +
+      (e.cond ? '<div class="cond">' + esc(e.cond) + '</div>' : '') + '</div></div>' +
+      '<div class="der"><div class="c"><small>BULTOS</small><b>' + esc(e.b || '–') + '</b></div><div class="c"><small>SEMANA BLOQUEO</small><b>' + (e.bloq ? semanaIso(e.bloq) : '–') + '</b></div>' +
+      '<div class="c"><small>ALMACENAMIENTO</small><b class="alm">' + esc(e.cl || '–') + '</b></div><div class="qr" data-qr="' + i + '"></div></div></div>';
+  }
+  function imprimirFrentes(e) {
+    var cuerpo = '', qrs = [];
+    for (var i = 1; i <= e.n; i++) qrs.push([String(i), qrTexto(e, i)]);
+    if (+e.copias === 1) {
+      for (var j = 1; j <= e.n; j += 2) cuerpo += '<div class="hoja">' + frenteHtml(e, j) + (j + 1 <= e.n ? '<div class="corte"></div>' + frenteHtml(e, j + 1) : '') + '</div>';
+    } else for (var k = 1; k <= e.n; k++) cuerpo += '<div class="hoja">' + frenteHtml(e, k) + '<div class="corte"></div>' + frenteHtml(e, k) + '</div>';
+    abrirImpresion('Frentes ' + e.s + ' ' + e.id, CSS_FRENTE, cuerpo, qrs);
+  }
+  function imprimirCarteles(grupos) {
+    var cs = [], qrs = [];
+    Object.keys(layout.bloques).forEach(function (id) {
+      var b = layout.bloques[id]; if (grupos.indexOf(b.grupo) < 0) return;
+      celdas(b).forEach(function (c) { cs.push({ k: c.k, b: b, c: c }); });
+    });
+    var css = '@page{size:A4 portrait;margin:8mm}*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif}.pg{display:grid;grid-template-columns:repeat(3,1fr);grid-auto-rows:66mm;gap:3mm;page-break-after:always}.pg:last-child{page-break-after:auto}' +
+      '.ct{border:2px solid #000;border-radius:3mm;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:2mm;position:relative}.ct svg,.qrc svg{width:40mm;height:40mm}.ct b{font-size:5.2mm;text-align:center;margin-top:1.5mm}.ct span{font-size:3mm}.ct i{position:absolute;top:2mm;right:2mm;width:7mm;height:7mm;border-radius:50%;font-style:normal;font-weight:700;font-size:4.5mm;display:flex;align-items:center;justify-content:center;border:1px solid #000}';
+    var col = { A: '#2ECC71', B: '#F5D233', C: '#F58A1F' }, cuerpo = '';
+    for (var i = 0; i < cs.length; i += 12) {
+      cuerpo += '<div class="pg">' + cs.slice(i, i + 12).map(function (x, j) {
+        var n = i + j, cat = abcDe(x.k);
+        qrs.push([String(n), ['LTW1', 'P', x.b.id, x.c.f + '-' + x.c.c].join('|')]);
+        return '<div class="ct">' + (cat ? '<i style="background:' + col[cat] + '">' + cat + '</i>' : '') + '<div class="qrc" data-qr="' + n + '"></div><b>' + esc(x.b.nombre.replace(/^Zona /, '')) + '</b><span>Fila ' + (x.c.f + 1) + ' · Posición ' + (x.c.c + 1) + '</span></div>';
+      }).join('') + '</div>';
+    }
+    abrirImpresion('Carteles de posición', css, cuerpo, qrs);
+  }
+
   // ---------- vista SKUs ----------
   function vistaSkus() {
     var el = document.getElementById('v-skus'), ks = Object.keys(skus).sort(function (a, b) { return (skus[a].a || 0) - (skus[b].a || 0) || a - b; });
@@ -851,7 +1053,10 @@
       (fb && fb.sesion() ? 'La lista se guarda en Firebase para todos.' : 'Sin sesión la lista queda solo en este navegador.') + '</p>' +
       '<div class="herr">' + (puede('skus') ? '<label class="btn prim chico">Subir exportación de Chess<input type="file" id="s-arch" accept=".xlsx,.xls,.csv,.txt" hidden></label>' : '') +
       '<input class="inp" id="s-busca" placeholder="Buscar código o descripción"><span class="sub">' + ks.length + ' artículos (' + ks.filter(function (k) { return !skus[k].a; }).length + ' activos)</span></div>' +
-      '<div class="tabla-caja"><table><thead><tr><th>Código</th><th>Descripción</th><th class="n">Bultos por pallet</th><th>Estado</th></tr></thead><tbody id="s-tabla"></tbody></table></div></div></div>';
+      '<div class="tabla-caja"><table><thead><tr><th>Código</th><th>Descripción</th><th class="n">Bultos por pallet</th><th>Estado</th></tr></thead><tbody id="s-tabla"></tbody></table></div></div>' +
+      '<div class="caja-b"><h2>Maestro de estibas (frente de estiba)</h2><p class="nota">Subí el Excel del frente de estiba (el que tiene la hoja "Maestro sku"). Se toman bultos por pallet, apilabilidad, pisos, bultos por piso, peso, vida útil, días de bloqueo y las condiciones específicas. Se usa para imprimir los frentes con QR y en el celular (bloqueo y FEFO).</p>' +
+      '<p class="nota">' + (maestro ? 'Cargado: <b>' + Object.keys(maestro.sku || {}).length + ' SKUs</b> · ' + esc(maestro.archivo || '') + ' · ' + esc(new Date(maestro.cargado).toLocaleString('es-AR')) : 'Todavía no se cargó.') + '</p>' +
+      (puede('skus') ? '<label class="btn prim chico">Subir Excel del frente de estiba<input type="file" id="s-maestro" accept=".xls,.xlsx,.xlsm" hidden></label>' : '') + '</div></div>';
     var pintar = function (q) {
       q = (q || '').toLowerCase();
       var f = ks.filter(function (k) { return !q || k.toLowerCase().indexOf(q) >= 0 || (skus[k].d || '').toLowerCase().indexOf(q) >= 0; });
@@ -862,6 +1067,7 @@
     pintar('');
     document.getElementById('s-busca').oninput = function (e) { pintar(e.target.value); };
     var arch = document.getElementById('s-arch'); if (arch) arch.onchange = function (e) { var f = e.target.files[0]; if (f) importarSkus(f); };
+    var am = document.getElementById('s-maestro'); if (am) am.onchange = function (e) { var f = e.target.files[0]; if (f) importarMaestro(f); };
   }
   function importarSkus(f) {
     var hecho = function (filas) {
@@ -953,6 +1159,7 @@
         if (Object.keys(p).length) subir('put', 'deposito/dias/' + DIA, desde ? { pos: p, desde: desde } : { pos: p });
       }
     }, falla));
+    fb.get('deposito/maestro').then(function (v) { if (v && v.sku) { maestro = v; guardar('ldDepMaestro', maestro); if (vista === 'recepcion') vistaRecepcion(); } else if (maestro) subir('put', 'deposito/maestro', maestro); }).catch(function () {});
     fb.get('deposito/skus').then(function (v) { if (v && Object.keys(v).length) { skus = v; guardar('ldDepSkus', skus); if (vista === 'skus') vistaSkus(); panel(); } else if (Object.keys(skus).length) subir('put', 'deposito/skus', skus); }).catch(function () {});
     fb.get('deposito/resumen').then(function (v) { if (v) { Object.assign(resumenes, v); guardar('ldDepResumen', resumenes); if (vista === 'ocupacion') vistaOcupacion(); } }).catch(function () {});
   }
@@ -1028,18 +1235,20 @@
   // ---------- vistas y controles ----------
   var vista = 'mapa';
   function irVista(v) {
-    if (['mapa', 'ocupacion', 'abc', 'skus', 'usuarios'].indexOf(v) < 0 || (v === 'usuarios' && !(fb && fb.sesion() && puede('usuarios')))) v = 'mapa';
+    if (['mapa', 'ocupacion', 'abc', 'recepcion', 'skus', 'usuarios'].indexOf(v) < 0 || (v === 'usuarios' && !(fb && fb.sesion() && puede('usuarios')))) v = 'mapa';
     vista = v;
     document.querySelectorAll('nav.tabs a').forEach(function (a) { a.classList.toggle('act', a.dataset.v === v); });
     document.getElementById('v-mapa').hidden = v !== 'mapa';
     document.getElementById('v-ocupacion').hidden = v !== 'ocupacion';
     document.getElementById('v-skus').hidden = v !== 'skus';
     document.getElementById('v-abc').hidden = v !== 'abc';
+    document.getElementById('v-recepcion').hidden = v !== 'recepcion';
     document.getElementById('v-usuarios').hidden = v !== 'usuarios';
     if (v === 'mapa') { mapa.invalidateSize(); panel(); restilar(); }
     if (v === 'ocupacion') vistaOcupacion();
     if (v === 'skus') vistaSkus();
     if (v === 'abc') vistaAbc();
+    if (v === 'recepcion') vistaRecepcion();
     if (v === 'usuarios') vistaUsuarios();
   }
 
