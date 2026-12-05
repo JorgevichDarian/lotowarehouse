@@ -113,7 +113,7 @@
       var id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
       mov.t = Date.now(); mov.u = usuario();
       movs[id] = mov; upd['movimientos/' + HOY + '/' + id] = mov;
-      var r = resumen(); upd['resumen/' + HOY] = { pal: r.pal, cap: r.cap, pos: r.posT, posOc: r.posOc };
+      var r = resumen(); upd['resumen/' + HOY + '/pal'] = r.pal; upd['resumen/' + HOY + '/cap'] = r.cap; upd['resumen/' + HOY + '/pos'] = r.posT; upd['resumen/' + HOY + '/posOc'] = r.posOc;
       (mov.asig || []).forEach(function (x) { asig[x[0]] = x[1]; upd['asig/' + aFb(x[0])] = x[1]; });
       delete mov.asig;
       if (mov.tipo === 'conteo') claves.forEach(function (k) { conteos[k] = { t: mov.t, u: mov.u }; upd['conteos/' + aFb(k)] = conteos[k]; });
@@ -222,6 +222,7 @@
       fb.get('deposito/layout/t').then(function (t) { if ((t || 0) > (layout.t || 0)) fb.get('deposito/layout').then(function (v) { if (v && v.bloques) { layout = v; guardar('ldDepLayout', layout); refrescar(); } }); }).catch(function () {});
     }, 30000);
     fb.get('deposito/conteos').then(function (v) { if (v) { conteos = posDesdeFb(v); guardarLocal(); } }).catch(function () {});
+    vigilarPedidos();
   }
   var estado = { err: null };
   function estadoCola() { pintarEstado(); }
@@ -406,7 +407,8 @@
       var ing = reg.ing && reg.ing[e.n] ? deFb(reg.ing[e.n]) : '';
       var donde = todas().filter(function (x) { return itemsDe(x.k).some(function (i) { return i.s === e.s && (i.v || '') === (e.v || '') && +i.p > 0; }); }).map(function (x) { return x.k; });
       if (ing && donde.indexOf(ing) < 0) ing = '';
-      var bloq = bloqueoDe(e.s, e.v), dB = bloq ? diasHasta(bloq) : null;
+      var bloq = bloqueoDe(e.s, e.v), dB = bloq ? diasHasta(bloq) : null, peds = (ing || donde.length) ? pendientesPara(e.s) : [];
+      var sugK = (reg.sug || []).map(deFb).filter(existe)[(e.n || 1) - 1] || '';
       var viejos = stockSku(e.s).filter(function (x) { return x.i.v && e.v && x.i.v < e.v; });
       var h = '<h2>' + esc(e.s) + ' · pallet ' + e.n + (e.N ? ' de ' + e.N : '') + '</h2><p class="sub">' + esc(desc(e.s)) + '</p>' +
         '<div style="margin:6px 0 4px"><div><b>' + vtoHtml(e.v) + '</b>' + (e.l ? ' · lote ' + esc(e.l) : '') +
@@ -414,9 +416,12 @@
         (reg.tr ? '<div class="sub">TR ' + esc(reg.tr) + (reg.planta ? ' · ' + esc(reg.planta) : '') + '</div>' : '') + '</div></div>' +
         (viejos.length ? '<div class="alerta"><b>FEFO:</b> hay ' + viejos.reduce(function (t, x) { return t + (+x.i.p || 0); }, 0) + ' pallets más viejos de este SKU (vto ' + esc(fdia(viejos[0].i.v)) + ' en ' + esc(nombre(viejos[0].k)) + '). Esos salen primero.</div>' : '') +
         (ing ? '<p class="sub">Este pallet está en <b>' + esc(nombre(ing)) + '</b>.</p>' : donde.length ? '<p class="sub">Hay pallets de este SKU y vencimiento en: ' + donde.slice(0, 4).map(function (k) { return '<b>' + esc(nombre(k)) + '</b>'; }).join(', ') + '</p>' : '<p class="sub">Todavía no está ubicado en el depósito.</p>') +
-        '<div class="fila" style="margin-top:10px">' + (!ing ? '<button class="btn prim" data-a="guardar">Guardar (escanear posición)</button>' : '') +
-        ((ing || donde.length) ? '<button class="btn ' + (ing ? 'prim' : 'sec') + '" data-a="mover">Mover (escanear destino)</button>' : '') + '</div>' +
-        '<div class="fila" style="margin-top:8px">' + ((ing || donde.length) ? '<button class="btn sec" data-a="mapa">Ver en el plano</button>' : '') + '<button class="btn sec" data-a="cerrar">Cerrar</button></div>';
+        '<p class="sub" style="margin:12px 0 6px"><b>¿Qué querés hacer con este pallet?</b></p><div class="acciones">' +
+        (!ing ? '<button class="btn prim" data-a="guardar">Guardarlo en una posición' + (sugK ? '<small>Sugerida: ' + esc(nombre(sugK)) + '</small>' : '') + '</button>' : '') +
+        peds.map(function (p) { return '<button class="btn ' + (ing ? 'prim' : 'sec') + '" data-ped="' + p.id + '">Llevarlo a ' + esc(nombre(deFb(p.k))) + '<small>Pedido de ' + esc(p.nom || p.u) + ' · ' + haceMin(p.t) + '</small></button>'; }).join('') +
+        ((ing || donde.length) ? '<button class="btn ' + (ing && !peds.length ? 'prim' : 'sec') + '" data-a="mover">Moverlo a otra posición<small>Rotar o reubicar: escaneás el destino</small></button>' : '') +
+        ((ing || donde.length) && !peds.length ? '<button class="btn sec" data-a="cancha">Llevarlo a una cancha<small>Reponer un frente de picking</small></button>' : '') +
+        ((ing || donde.length) ? '<button class="btn sec" data-a="mapa">Ver en el plano</button>' : '') + '<button class="btn sec" data-a="cerrar">Cerrar</button></div>';
       abrirHoja(h);
       var sug = (reg.sug || []).map(deFb).filter(existe);
       var opc = { sku: e.s, sugeridas: sug.length ? sug.concat(destinosPara(e.s)) : destinosPara(e.s) };
@@ -437,6 +442,15 @@
         });
       };
       var mp = $hoja.querySelector('[data-a=mapa]'); if (mp) mp.onclick = function () { ir('mapa', { ver: ing || donde[0], marcar: e.s }); };
+      $hoja.querySelectorAll('[data-ped]').forEach(function (b) { b.onclick = function () { cerrarHoja(); cumplirPedido(pedidos[b.dataset.ped], { de: ing || donde[0], item: { s: e.s, v: e.v, l: e.l, estiba: e.id, pal: e.n } }); }; });
+      var ca = $hoja.querySelector('[data-a=cancha]');
+      if (ca) ca.onclick = function () {
+        var de = ing || donde[0];
+        pedirPosicion('Escaneá el cartel del frente de la cancha', { sku: e.s, filtro: function (k) { return esCancha(k); } }, function (a) {
+          if (!esCancha(a)) return aviso('Ese cartel no es de una cancha.', 'err');
+          mover(de, a, item, 1, 'abast').then(function () { marcarEstiba(e, a); aviso('Pallet llevado a ' + nombre(a) + '.', 'ok'); }, function (x) { aviso(x.message, 'err'); });
+        });
+      };
       $hoja.querySelector('[data-a=cerrar]').onclick = cerrarHoja;
     };
     pintar(estibasLoc[e.id]);
@@ -452,6 +466,143 @@
   var abcPub = leer('ldDepAbcProd', null);
   fetch('https://firestore.googleapis.com/v1/projects/planificador-logistica-total/databases/(default)/documents/deposito_publico/abc_vigente', { cache: 'no-store' })
     .then(function (r) { return r.ok ? r.json() : null; }).then(function (j) { if (j && j.fields && j.fields.json) { abcPub = JSON.parse(j.fields.json.stringValue); guardar('ldDepAbcProd', { mes: abcPub.mes, generado: abcPub.generado, articulos: abcPub.articulos }); } }).catch(function () {});
+
+  // ---------- Reposición de canchas: el pickero pide, el autoelevador lleva ----------
+  // deposito/pedidos/{día}/{id} = { id, k (frente, con ~), s, n, t, u, nom, est: pend|curso|hecho|cancel, uk, tk, th, de, v }
+  var pedidos = {}, pedVistos = leer('ldDepPedVistos', {}), tPedidos = null;
+  function listaPedidos(est) { return Object.keys(pedidos).map(function (id) { return pedidos[id]; }).filter(function (p) { return !est || est.indexOf(p.est) >= 0; }).sort(function (a, b) { return a.t - b.t; }); }
+  function pendientesPara(s) { return listaPedidos(['pend', 'curso']).filter(function (p) { return !s || p.s === s; }); }
+  function traerPedidos(avisar) {
+    if (!fb || !fb.sesion()) return;
+    fb.get('deposito/pedidos/' + HOY).then(function (v) {
+      var antes = pedidos; pedidos = v || {};
+      Object.keys(antes).forEach(function (id) { var a = antes[id]; if (a.local || (a._m && Date.now() - a._m < 90000)) pedidos[id] = Object.assign({}, pedidos[id] || {}, a); });
+      var nuevos = listaPedidos(['pend']).filter(function (p) { return !pedVistos[p.id] && p.u !== usuario(); });
+      if (avisar && nuevos.length) {
+        if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+        var p = nuevos[nuevos.length - 1];
+        aviso('Te pidieron ' + p.s + ' (' + desc(p.s) + ') para ' + nombre(deFb(p.k)) + '. Mirá Reposición de canchas.', 'ok');
+      }
+      nuevos.forEach(function (p) { pedVistos[p.id] = 1; }); guardar('ldDepPedVistos', pedVistos);
+      if (pantalla === 'inicio') pintarBadge(); else if (pantalla === 'abastecer' && !document.activeElement.matches('input')) render();
+    }).catch(function () {});
+  }
+  function vigilarPedidos() { clearInterval(tPedidos); traerPedidos(false); tPedidos = setInterval(function () { if (!document.hidden) traerPedidos(true); }, 12000); }
+  function pintarBadge() { var b = document.getElementById('bdg-ped'), n = pendientesPara().length; if (b) { b.textContent = n; b.hidden = !n; } }
+  function guardarPedido(p) { p._m = Date.now(); pedidos[p.id] = p; if (fb && fb.sesion()) fb.encolar('put', 'deposito/pedidos/' + HOY + '/' + p.id, p); else p.local = 1; }
+  function cambiarPedido(p, cambios) { Object.assign(p, cambios); p._m = Date.now(); pedidos[p.id] = p; if (fb && fb.sesion()) fb.encolar('patch', 'deposito/pedidos/' + HOY + '/' + p.id, cambios); }
+  function origenesDe(s) { return stockSku(s).filter(function (o) { return !esCancha(o.k); }); }
+  function haceMin(t) { var m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'recién' : m < 60 ? 'hace ' + m + ' min' : 'hace ' + Math.floor(m / 60) + ' h ' + (m % 60) + ' min'; }
+  // pickero: escanea el frente vacío y dice qué SKU necesita
+  function hojaPedir(k) {
+    var s0 = skuDeFrente(k) || asig[k] || '', yaPedido = pendientesPara().filter(function (p) { return deFb(p.k) === k; })[0];
+    abrirHoja('<h2>Pedir reposición</h2><p class="sub">' + esc(nombre(k)) + ' · tiene ' + palDe(k) + ' de ' + capDe(k) + ' pallets</p>' +
+      (yaPedido ? '<div class="alerta">Ya hay un pedido de ' + esc(yaPedido.s) + ' para este frente (' + haceMin(yaPedido.t) + ', ' + (yaPedido.est === 'curso' ? 'lo está llevando ' + esc(yaPedido.uk) : 'pendiente') + ').</div>' : '') +
+      '<label class="campo">¿Qué SKU necesitás?<input id="pd-s" inputmode="numeric" value="' + esc(s0) + '" list="pd-dl"></label><datalist id="pd-dl">' + (s0 ? '<option value="' + esc(s0) + '">' + esc(desc(s0)) + '</option>' : '') + '</datalist>' +
+      '<p class="sub chico" id="pd-d">' + esc(s0 ? desc(s0) : '') + '</p>' +
+      '<label class="campo">Pallets<input id="pd-n" type="number" inputmode="numeric" min="1" value="1"></label>' +
+      '<p class="sub chico" id="pd-o"></p>' +
+      '<button class="btn prim" id="pd-ok">Enviar pedido al autoelevador</button><button class="btn sec" id="pd-x" style="margin-top:8px">Cancelar</button>');
+    var inp = document.getElementById('pd-s'), info = function () {
+      var s = inp.value.trim(), o = s ? origenesDe(s) : [];
+      document.getElementById('pd-d').textContent = s ? desc(s) || 'SKU sin descripción' : '';
+      document.getElementById('pd-o').innerHTML = !s ? '' : o.length ? 'Hay ' + o.reduce(function (t, x) { return t + (+x.i.p || 0); }, 0) + ' pallets en el depósito. Sale primero el de ' + esc(nombre(o[0].k)) + ' (' + vtoHtml(o[0].i.v) + ').' : '<b style="color:var(--rojo)">No hay stock de este SKU en el depósito.</b> El pedido igual queda registrado.';
+    };
+    inp.oninput = info; info();
+    document.getElementById('pd-x').onclick = cerrarHoja;
+    document.getElementById('pd-ok').onclick = function () {
+      var s = inp.value.trim(); if (!s) return aviso('Poné el SKU.', 'err');
+      var p = { id: 'P' + Date.now().toString(36).toUpperCase(), k: aFb(k), s: s, n: Math.max(1, Math.round(+document.getElementById('pd-n').value || 1)), t: Date.now(), u: usuario(), nom: yo && yo.nombre ? yo.nombre : usuario(), est: 'pend' };
+      guardarPedido(p); pedVistos[p.id] = 1; guardar('ldDepPedVistos', pedVistos); cerrarHoja();
+      aviso('Pedido enviado: ' + s + ' para ' + nombre(k) + '. Le llega al autoelevador.', 'ok');
+      if (pantalla === 'abastecer') render(); else ir('abastecer', { tab: 'pedir' });
+    };
+  }
+  // autoelevador: escanea el pallet que lleva (control FEFO) y el cartel del frente
+  function cumplirPedido(p, pre) {
+    var destino = deFb(p.k), n = +p.n || 1;
+    if (p.est === 'pend') cambiarPedido(p, { est: 'curso', uk: usuario(), tk: Date.now() });
+    var llevar = function (de, item) {
+      var org = origenesDe(p.s), viejo = org[0];
+      var seguir = function () {
+        pedirPosicion('Escaneá el cartel de ' + nombre(destino), { sugeridas: [destino], filtro: function (k) { return esCancha(k); } }, function (a) {
+          var hacer = function () {
+            var hay = itemsDe(de).filter(function (i) { return i.s === item.s && (i.v || '') === (item.v || ''); }).reduce(function (t, i) { return t + (+i.p || 0); }, 0);
+            mover(de, a, item, Math.max(1, Math.min(n, hay || 1)), 'abast').then(function () {
+              cambiarPedido(p, { est: 'hecho', th: Date.now(), de: aFb(de), v: item.v || '', a: aFb(a) });
+              if (item.estiba) marcarEstiba({ id: item.estiba, n: item.pal }, a);
+              aviso('Listo: ' + p.s + ' llevado a ' + nombre(a) + '. Pedido cumplido.', 'ok'); render();
+            }, function (x) { aviso(x.message, 'err'); });
+          };
+          if (a !== destino) {
+            abrirHoja('<h2>No es el frente pedido</h2><p>Pidieron <b>' + esc(nombre(destino)) + '</b> y escaneaste <b>' + esc(nombre(a)) + '</b>.</p><button class="btn prim" id="nd-si">Dejarlo igual en ' + esc(nombre(a)) + '</button><button class="btn sec" id="nd-no" style="margin-top:8px">Volver a escanear</button>');
+            document.getElementById('nd-si').onclick = function () { cerrarHoja(); hacer(); };
+            document.getElementById('nd-no').onclick = function () { cerrarHoja(); seguir(); };
+          } else hacer();
+        });
+      };
+      // FEFO: si hay un pallet de este SKU que vence antes, avisar antes de llevar este
+      if (viejo && item.v && viejo.i.v && viejo.i.v < item.v && viejo.k !== de) {
+        abrirHoja('<h2>Ojo con el FEFO</h2><p>Este pallet vence el <b>' + esc(fdia(item.v)) + '</b>, pero en <b>' + esc(nombre(viejo.k)) + '</b> hay uno que vence el <b>' + esc(fdia(viejo.i.v)) + '</b>. Tiene que salir primero el más viejo.</p>' +
+          '<button class="btn prim" id="fe-ok">Voy a buscar el de ' + esc(nombre(viejo.k)) + '</button><button class="btn sec" id="fe-igual" style="margin-top:8px">Llevar este igual</button>');
+        document.getElementById('fe-ok').onclick = function () { cerrarHoja(); escanearOrigen(); };
+        document.getElementById('fe-igual').onclick = function () { cerrarHoja(); seguir(); };
+      } else seguir();
+    };
+    var escanearOrigen = function () {
+      var org = origenesDe(p.s);
+      escanear('Escaneá el frente del pallet de ' + p.s, function (t) {
+        var c = leerCodigo(t);
+        if (!c || c.tipo !== 'estiba') return aviso('Escaneá el frente de estiba (QR del pallet).', 'err');
+        if (c.s !== p.s) return aviso('Ese pallet es ' + c.s + ' y pidieron ' + p.s + '.', 'err');
+        var reg = estibasLoc[c.id], ing = reg && reg.ing && reg.ing[c.n] ? deFb(reg.ing[c.n]) : '';
+        var de = ing && itemsDe(ing).some(function (i) { return i.s === c.s; }) ? ing : (org.filter(function (o) { return (o.i.v || '') === (c.v || ''); })[0] || org[0] || {}).k;
+        if (!de) return aviso('No encuentro ese pallet en el depósito. Elegí de dónde lo sacás en el plano.', 'err');
+        llevar(de, { s: c.s, v: c.v, l: c.l, estiba: c.id, pal: c.n });
+      }, { plano: function () {
+        elegirPosicion('¿De dónde sacás el ' + p.s + '?', { sku: p.s, sugeridas: org.map(function (o) { return o.k; }), filtro: function (k) { return itemsDe(k).some(function (i) { return i.s === p.s && +i.p > 0; }); } }, function (k) {
+          var it = itemsDe(k).filter(function (i) { return i.s === p.s && +i.p > 0; }).sort(function (a, b) { return (a.v || '9') < (b.v || '9') ? -1 : 1; })[0];
+          llevar(k, { s: it.s, v: it.v, l: it.l });
+        });
+      } });
+    };
+    if (pre && pre.de) llevar(pre.de, pre.item); else escanearOrigen();
+  }
+  function pReposicion() {
+    var c = ctx; c.tab = c.tab || (pendientesPara().length ? 'llevar' : 'pedir');
+    var pend = listaPedidos(['pend', 'curso']), hechos = listaPedidos(['hecho']).reverse(), mios = listaPedidos().filter(function (p) { return p.u === usuario(); }).reverse();
+    var tarjeta = function (p, llevar) {
+      var org = origenesDe(p.s), o = org[0], k = deFb(p.k);
+      return '<div class="pend"><div><b>' + esc(p.s) + '</b> · ' + esc(desc(p.s)) + (p.n > 1 ? ' · <b>' + p.n + ' pallets</b>' : '') +
+        '<br><span class="sub chico">Para <b>' + esc(nombre(k)) + '</b> · pidió ' + esc(p.nom || p.u) + ' ' + haceMin(p.t) + (p.est === 'curso' ? ' · <b>lo lleva ' + esc(p.uk) + '</b>' : '') + '</span>' +
+        (llevar ? '<br><span class="sub chico">' + (o ? 'Buscalo en <b>' + esc(nombre(o.k)) + '</b> (' + vtoHtml(o.i.v) + ', sale primero)' : '<b style="color:var(--rojo)">Sin stock en el depósito</b>') + '</span>' : '') + '</div>' +
+        '<div class="fila" style="margin-top:6px">' + (llevar ? '<button class="btn prim peq" data-llevar="' + p.id + '">' + (p.est === 'curso' && p.uk === usuario() ? 'Seguir' : 'Lo llevo') + '</button>' : '') +
+        (p.u === usuario() && p.est === 'pend' ? '<button class="btn sec peq" data-cancelar="' + p.id + '">Cancelar pedido</button>' : '') + '</div></div>';
+    };
+    var h = barra('Reposición de canchas', true) + '<div class="cuerpo"><div class="chips">' +
+      '<button class="chip" data-tab="pedir" aria-pressed="' + (c.tab === 'pedir') + '">Pedir (pickero)</button>' +
+      '<button class="chip" data-tab="llevar" aria-pressed="' + (c.tab === 'llevar') + '">Llevar (autoelevador) · ' + pend.length + '</button></div>';
+    if (c.tab === 'pedir') {
+      h += '<button class="mbtn ancho prim" id="rp-scan">' + ICON.scan + '<div><b>Escanear el frente a reponer</b><span>Escaneá el cartel QR del frente de la cancha</span></div></button>' +
+        '<div class="tarj"><h2>Mis pedidos de hoy</h2>' + (mios.length ? mios.map(function (p) {
+          var est = { pend: 'Pendiente', curso: 'En camino', hecho: 'Cumplido', cancel: 'Cancelado' }[p.est];
+          return '<div class="pend"><div><b>' + esc(p.s) + '</b> → ' + esc(nombre(deFb(p.k))) + '<br><span class="sub chico">' + est + ' · ' + hora(p.t) + (p.est === 'hecho' ? ' · llegó en ' + Math.max(1, Math.round((p.th - p.t) / 60000)) + ' min' : '') + '</span></div>' +
+            (p.est === 'pend' ? '<div class="fila" style="margin-top:6px"><button class="btn sec peq" data-cancelar="' + p.id + '">Cancelar pedido</button></div>' : '') + '</div>';
+        }).join('') : '<p class="sub">Todavía no pediste nada hoy.</p>') + '</div>';
+    } else {
+      h += '<div class="tarj"><h2>Pedidos pendientes</h2><p class="sub chico">Del más viejo al más nuevo. Tocá "Lo llevo", escaneá el frente del pallet (controla FEFO) y después el cartel del frente de la cancha.</p>' +
+        (pend.length ? pend.map(function (p) { return tarjeta(p, true); }).join('') : '<p class="vacio">No hay pedidos pendientes.</p>') + '</div>' +
+        (hechos.length ? '<div class="tarj"><h3>Cumplidos hoy (' + hechos.length + ')</h3>' + hechos.slice(0, 15).map(function (p) { return '<p class="sub chico"><b>' + esc(p.s) + '</b> → ' + esc(nombre(deFb(p.k))) + ' · ' + hora(p.th) + ' · ' + esc(p.uk || '') + ' · ' + Math.max(1, Math.round((p.th - p.t) / 60000)) + ' min</p>'; }).join('') + '</div>' : '') +
+        '<button class="btn sec" id="rp-sug">Ver frentes con lugar (sin pedido)</button>';
+    }
+    $app.innerHTML = h + '</div>';
+    $app.querySelectorAll('[data-tab]').forEach(function (b) { b.onclick = function () { c.tab = b.dataset.tab; render(); }; });
+    var sc = document.getElementById('rp-scan');
+    if (sc) sc.onclick = function () { pedirPosicion('Escaneá el frente a reponer', { filtro: function (k) { return esCancha(k); } }, function (k) { if (!esCancha(k)) return aviso('Ese cartel no es de una cancha.', 'err'); hojaPedir(k); }); };
+    var sg = document.getElementById('rp-sug'); if (sg) sg.onclick = function () { ir('abastecer_sug'); };
+    $app.querySelectorAll('[data-llevar]').forEach(function (b) { b.onclick = function () { cumplirPedido(pedidos[b.dataset.llevar]); }; });
+    $app.querySelectorAll('[data-cancelar]').forEach(function (b) { b.onclick = function () { cambiarPedido(pedidos[b.dataset.cancelar], { est: 'cancel', th: Date.now() }); render(); }; });
+  }
 
   // ---------- Ingreso con frentes de estiba (lo mismo que Recepción en la web) ----------
   // Registrar la estiba e imprimir los frentes NO suma stock: cada pallet entra al depósito cuando se escanea su frente
@@ -574,7 +725,7 @@
     if (!fb) { $app.innerHTML = barra('Depósito') + '<div class="cuerpo"><div class="tarj">Falta la configuración de Firebase.</div></div>'; return; }
     if (!fb.sesion()) return pLogin();
     if (!listo) { $app.innerHTML = barra('Depósito') + '<div class="cuerpo"><div class="tarj vacio">Cargando el depósito…</div></div>'; return; }
-    ({ inicio: pInicio, mapa: pMapa, buscar: pBuscar, ingreso: pIngreso, rotacion: pRotacion, mover: pMover, vencimientos: pVenc, inventario: pInventario, abastecer: pAbastecer }[pantalla] || pInicio)();
+    ({ inicio: pInicio, mapa: pMapa, buscar: pBuscar, ingreso: pIngreso, rotacion: pRotacion, mover: pMover, vencimientos: pVenc, inventario: pInventario, abastecer: pReposicion, abastecer_sug: pAbastecer }[pantalla] || pInicio)();
     pintarEstado();
     window.scrollTo(0, 0);
   }
@@ -609,8 +760,7 @@
       '<button class="mbtn" data-ir="mapa">' + ICON.mapa + '<div><b>Ver depósito</b><span>Plano con ocupación y ABC</span></div></button>' +
       '<button class="mbtn" data-ir="buscar">' + ICON.buscar + '<div><b>Buscar SKU</b><span>Dónde está y cuánto hay</span></div></button>' +
       '<button class="mbtn prim" data-ir="ingreso">' + ICON.ingreso + '<div><b>Ingreso</b><span>Recibir pallets y ubicarlos</span></div></button>' +
-      '<button class="mbtn" data-ir="rotacion">' + ICON.rot + '<div><b>Rotación</b><span>Mover, vencimientos e inventario</span></div></button>' +
-      '<button class="mbtn ancho" data-ir="abastecer">' + ICON.abast + '<div><b>Abastecer canchas</b><span>Reponer frentes desde pallets en piso</span></div></button>' +
+      '<button class="mbtn" data-ir="abastecer">' + ICON.abast + '<div><b>Reposición de canchas <i class="badge" id="bdg-ped" hidden></i></b><span>Pedir (pickero) o llevar (autoelevador)</span></div></button>' +
       '</div>' +
       '<div class="tarj"><h2>Movimientos de hoy</h2>' + (lista.length ? '<ul class="movs">' + lista.map(function (m) {
         var txt = m.tipo === 'conteo' ? esc(nombre(m.a)) + (m.ok ? ' · coincide' : ' · <b>con diferencias</b>')
@@ -618,7 +768,9 @@
             : esc(m.s) + ' ×' + m.p + ' · ' + esc(nombre(m.de)) + ' → ' + esc(nombre(m.a));
         return '<li><span class="tipo ' + m.tipo + '">' + (nom[m.tipo] || m.tipo) + '</span><span>' + txt + '</span><span class="hora">' + hora(m.t) + '<br>' + esc(m.u) + '</span></li>';
       }).join('') + '</ul>' : '<p class="sub">Todavía no hay movimientos hoy.</p>') + '</div>' +
+      '<div class="tarj"><h3>Otras herramientas</h3><div class="fila"><button class="btn sec peq" data-ir="vencimientos">Vencimientos (FEFO)</button><button class="btn sec peq" data-ir="inventario">Inventario rotativo</button><button class="btn sec peq" data-ir="mover">Mover a mano</button></div></div>' +
       '<button class="btn sec" id="salir">Salir (' + esc(usuario()) + ')</button></div>';
+    pintarBadge();
     document.getElementById('b-scan').onclick = escanearAlgo;
     document.getElementById('salir').onclick = function () { escuchas.forEach(function (e) { e.cerrar(); }); fb.salir(); yo = null; render(); };
   }
@@ -684,8 +836,9 @@
       (asig[k] ? ' · frente de ' + esc(asig[k]) : '') + (c ? ' · contada el ' + new Date(c.t).toLocaleDateString('es-AR') : '') + '</p>' +
       (it.length ? it.map(function (i) { return '<div class="pos"><span class="cat ' + catDe(k) + '"></span><div><b>' + esc(i.s) + '</b> ' + vtoHtml(i.v) + '<div class="sub">' + esc(desc(i.s)) + (i.l ? ' · lote ' + esc(i.l) : '') + '</div></div><div class="n">' + i.p + '<small>pallets</small></div></div>'; }).join('') : '<p class="vacio">Posición vacía</p>') +
       '<div class="fila" style="margin-top:10px"><button class="btn prim" data-a="ing">Ingresar acá</button>' + (it.length ? '<button class="btn sec" data-a="mov">Mover desde acá</button>' : '') + '</div>' +
-      (esCancha(k) ? '<div class="fila" style="margin-top:8px"><button class="btn prim" data-a="abast">Abastecer este frente</button></div>' : '') +
+      (esCancha(k) ? '<div class="fila" style="margin-top:8px"><button class="btn prim" data-a="pedir">Pedir reposición</button><button class="btn sec" data-a="abast">Abastecer ya</button></div>' : '') +
       '<div class="fila" style="margin-top:8px"><button class="btn sec" data-a="cont">Contar</button><button class="btn sec" data-a="cerrar">Cerrar</button></div>');
+    var pdr = $hoja.querySelector('[data-a=pedir]'); if (pdr) pdr.onclick = function () { hojaPedir(k); };
     var ab = $hoja.querySelector('[data-a=abast]'); if (ab) ab.onclick = function () { ir('mover', { a: k, tipo: 'abast', volver: 'abastecer' }); };
     $hoja.querySelector('[data-a=ing]').onclick = function () { ir('ingreso', { destinos: [{ k: k, n: 1 }], fijo: true }); };
     var mv = $hoja.querySelector('[data-a=mov]'); if (mv) mv.onclick = function () { ir('mover', { de: k }); };
@@ -825,7 +978,7 @@
 
   function pMover() {
     var c = ctx;
-    var h = barra('Mover pallets', true, 'rotacion') + '<div class="cuerpo"><div class="tarj"><div class="paso"><i>1</i>Desde</div>' +
+    var h = barra('Mover pallets', true, 'inicio') + '<div class="cuerpo"><div class="tarj"><div class="paso"><i>1</i>Desde</div>' +
       (c.de ? filaPos(c.de) + '<button class="btn sec peq" id="m-de">Cambiar origen</button>' : '<button class="btn sec" id="m-de">Elegir posición de origen</button>') + '</div>';
     if (c.de) {
       var it = itemsDe(c.de);
@@ -877,7 +1030,7 @@
       var peorC = enC.reduce(function (m, x) { return x.i.v > m.i.v ? x : m; }), mejorP = enP[0];
       if (mejorP.i.v < peorC.i.v) sug.push({ s: s, de: mejorP, cancha: peorC });
     });
-    var h = barra('Rotación por vencimiento', true, 'rotacion') + '<div class="cuerpo">';
+    var h = barra('Rotación por vencimiento', true, 'inicio') + '<div class="cuerpo">';
     if (!todo.length) h += '<div class="tarj"><h2>Sin vencimientos cargados</h2><p>Para ordenar por vencimiento, cargá la fecha en cada ingreso (o al corregir un conteo). Los pallets sin fecha no entran en esta vista.</p><button class="btn prim" data-ir="ingreso">Ir a ingresos</button></div>';
     else {
       h += '<div class="tarj"><h2>Adelantar a cancha</h2>' + (sug.length ? '<p class="sub chico">En pallets en piso hay del mismo SKU que vence antes que lo que está en la cancha.</p>' + sug.map(function (x, n) {
@@ -906,7 +1059,7 @@
         var cs = celdas(b), ult = cs.map(function (x) { return conteos[x.k] ? conteos[x.k].t : 0; });
         return { b: b, n: cs.length, min: Math.min.apply(null, ult), hechas: ult.filter(function (t) { return t && new Date(t).toISOString().slice(0, 10) === HOY; }).length };
       }).sort(function (a, b) { return a.min - b.min; });
-      $app.innerHTML = barra('Inventario rotativo', true, 'rotacion') + '<div class="cuerpo"><div class="tarj"><h2>Elegí qué contar</h2><p class="sub">Arriba lo que hace más tiempo que no se cuenta. Se recorre posición por posición: confirmás lo que hay o lo corregís.</p>' +
+      $app.innerHTML = barra('Inventario rotativo', true, 'inicio') + '<div class="cuerpo"><div class="tarj"><h2>Elegí qué contar</h2><p class="sub">Arriba lo que hace más tiempo que no se cuenta. Se recorre posición por posición: confirmás lo que hay o lo corregís.</p>' +
         lista.map(function (x, n) {
           return '<div class="pos btnable" data-bl="' + esc(x.b.id) + '"><span class="cat"></span><div><b>' + esc(x.b.nombre) + '</b><div class="sub">' + x.n + ' posiciones · ' + (x.min ? 'último conteo completo ' + new Date(x.min).toLocaleDateString('es-AR') : 'nunca contada completa') + (x.hechas ? ' · hoy ' + x.hechas + '/' + x.n : '') + '</div></div><div class="n">' + (n === 0 ? '<small>sugerida</small>' : '') + '›</div></div>';
         }).join('') + '</div></div>';
@@ -914,7 +1067,7 @@
       return;
     }
     if (c.i >= c.cola.length) {
-      $app.innerHTML = barra('Inventario rotativo', true, 'rotacion') + '<div class="cuerpo"><div class="tarj"><h2>' + (c.suelto ? 'Conteo registrado' : 'Terminaste ' + esc(c.nombre)) + '</h2><p>' + (c.ok || 0) + ' coinciden · <b>' + (c.dif || 0) + ' con diferencias</b> (quedaron corregidas)</p><button class="btn prim" data-ir="inventario">Contar otra zona</button></div></div>';
+      $app.innerHTML = barra('Inventario rotativo', true, 'inicio') + '<div class="cuerpo"><div class="tarj"><h2>' + (c.suelto ? 'Conteo registrado' : 'Terminaste ' + esc(c.nombre)) + '</h2><p>' + (c.ok || 0) + ' coinciden · <b>' + (c.dif || 0) + ' con diferencias</b> (quedaron corregidas)</p><button class="btn prim" data-ir="inventario">Contar otra zona</button></div></div>';
       return;
     }
     var k = c.cola[c.i], it = itemsDe(k);
@@ -973,7 +1126,7 @@
     var grupos = []; frentes.forEach(function (f) { if (grupos.indexOf(f.grupo) < 0) grupos.push(f.grupo); }); grupos.sort();
     var vis = frentes.filter(function (f) { return c.filtro === 'todos' ? true : c.filtro === 'vacios' ? f.vacio : f.grupo === c.filtro; });
     var conStock = vis.filter(function (f) { return f.origen.length; }), sinStock = vis.filter(function (f) { return !f.origen.length; });
-    var h = barra('Abastecer canchas', true) + '<div class="cuerpo"><div class="chips">' +
+    var h = barra('Frentes con lugar', true, 'abastecer') + '<div class="cuerpo"><div class="chips">' +
       ['todos', 'vacios'].concat(grupos).map(function (g) { return '<button class="chip" data-f="' + esc(g) + '" aria-pressed="' + (c.filtro === g) + '">' + esc(g === 'todos' ? 'Todos (' + frentes.length + ')' : g === 'vacios' ? 'Vacíos' : g) + '</button>'; }).join('') + '</div>' +
       '<div class="tarj"><h2>Para reponer</h2><p class="sub chico">Frentes con lugar y stock de ese SKU en pallets en piso. Primero los vacíos y los de categoría A. Se sugiere sacar lo que vence antes.</p>' +
       (conStock.length ? conStock.map(function (f, n) {
@@ -1021,7 +1174,7 @@
   $app.addEventListener('click', function (e) { var b = e.target.closest('[data-ir]'); if (b) { e.preventDefault(); ir(b.dataset.ir); } });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});
   var inicial = location.hash.slice(1);
-  if (inicial && ['mapa', 'buscar', 'ingreso', 'rotacion', 'mover', 'vencimientos', 'inventario', 'abastecer'].indexOf(inicial) >= 0) pantalla = inicial;
+  if (inicial && ['mapa', 'buscar', 'ingreso', 'rotacion', 'mover', 'vencimientos', 'inventario', 'abastecer', 'abastecer_sug'].indexOf(inicial) >= 0) pantalla = inicial;
   render();
   if (fb && fb.sesion()) iniciarDatos();
 })();
