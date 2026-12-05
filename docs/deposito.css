@@ -160,3 +160,6 @@ a.sync{text-decoration:none}
 .rec-form .campo{display:flex;flex-direction:column;font-size:13px;color:var(--tenue);gap:3px}
 .rec-res{display:flex;flex-direction:column;gap:3px;background:var(--linea2);border-radius:8px;padding:10px 12px;margin:6px 0 10px;font-size:14px}
 .rec-grupos{display:flex;flex-wrap:wrap;gap:6px 18px;margin:8px 0 10px;font-size:14px}
+.info-grid{columns:2 440px;column-gap:14px}.info-grid .caja-b{break-inside:avoid;margin:0 0 14px;display:inline-block;width:100%}
+.info p,.info li,.info dd{line-height:1.5}.info ul,.info ol{padding-left:20px;margin:6px 0}.info li{margin:3px 0}
+.info-dl dt{font-weight:700;margin-top:10px}.info-dl dd{margin:2px 0 0 0}

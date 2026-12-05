@@ -98,9 +98,10 @@
     var dx = rx * Math.cos(a) + ry * Math.sin(a), dy = -rx * Math.sin(a) + ry * Math.cos(a);
     return { x: dx / t.esc + W / 2, y: dy / t.esc + H / 2 };
   }
+  var U = window.LTW_UBICAR;
   function celdaPoly(b, f, c) {
-    var pad = Math.min(b.cw, b.ch) * 0.08, x = b.x + c * b.cw + pad, y = b.y + f * b.ch + pad, w = b.cw - 2 * pad, h = b.ch - 2 * pad;
-    return [aLL(x, y), aLL(x + w, y), aLL(x + w, y + h), aLL(x, y + h)];
+    var r = U.rect(b, f, c, Math.min(b.cw, b.ch) * 0.08);
+    return [aLL(r.x, r.y), aLL(r.x + r.w, r.y), aLL(r.x + r.w, r.y + r.h), aLL(r.x, r.y + r.h)];
   }
 
   // ---------- cálculos ----------
@@ -198,12 +199,12 @@
   function usoDe(f) { f = String(f || '').toUpperCase(); return /LATA/.test(f) ? 'lata' : /\b(1000|970|975) ?CC VIDRIO\b/.test(f) && !/APERITIVO|NO APLICABLE/.test(f) ? 'litro' : ''; }
   function plan() {
     if (!abcProd) return null;
-    var res = {}, canchas = {}, centro = function (b, c) { return { x: b.x + (c.c + 0.5) * b.cw, y: b.y + (c.f + 0.5) * b.ch }; };
+    var res = {}, canchas = {}, centro = function (b, c) { return U.centro(b, c.f, c.c); };
     var orden = { A: 0, B: 1, C: 2 };
     Object.keys(layout.bloques).forEach(function (id) {
       var b = layout.bloques[id]; if (b.tipo !== 'cancha') return;
       var g = canchas[b.grupo] || (canchas[b.grupo] = { fr: [], uds: [], xmax: -1e9, ys: 0, n: 0, peso: 0 });
-      g.xmax = Math.max(g.xmax, b.x + b.cols * b.cw);
+      g.xmax = Math.max(g.xmax, b.x + U.ancho(b));
       celdas(b).forEach(function (c) {
         var m = centro(b, c); g.ys += m.y; g.n++;
         g.fr.push({ k: c.k, x: m.x, cat: abcDe(c.k) });
@@ -246,12 +247,16 @@
     lista.forEach(function (f) { f.q = Math.max(1, Math.round(f.w / wSum * N)); });
     var tot = function () { return lista.reduce(function (t, f) { return t + f.q; }, 0); };
     while (tot() > N) { var mx = lista.reduce(function (m, f) { return f.q > m.q ? f : m; }, lista[0]); if (mx.q <= 1) break; mx.q--; }
-    var libre = lugares.slice();
+    var libre = lugares.slice(), ok = function (l, f) { return f.uso === 'litro' ? l.uso === 'litro' : !l.uso || l.uso === f.uso; };
+    // cada familia toma un lugar semilla (el de menos recorrido que le corresponde) y se completa en el mismo
+    // bloque, primero la misma columna de adelante hacia atrás y después las columnas de al lado: queda todo junto
     lista.forEach(function (f) {
-      for (var i = 0, n = 0; i < libre.length && n < f.q; ) {
-        var l = libre[i];
-        if (!l.uso || l.uso === f.uso) { res[l.k] = { cods: f.cods.slice(0, 3), f: f.f, cl: f.cl, tipo: 'alm', d: l.d }; libre.splice(i, 1); n++; usados++; }
-        else i++;
+      var n = 0;
+      while (n < f.q) {
+        var semilla = libre.filter(function (l) { return ok(l, f); })[0]; if (!semilla) break;
+        var grupo = libre.filter(function (l) { return l.bl === semilla.bl && ok(l, f); })
+          .sort(function (p, q) { return Math.abs(p.c - semilla.c) - Math.abs(q.c - semilla.c) || p.f - q.f; });
+        for (var gi = 0; gi < grupo.length && n < f.q; gi++) { var l = grupo[gi]; res[l.k] = { cods: f.cods.slice(0, 3), f: f.f, cl: f.cl, tipo: 'alm', d: l.d }; libre.splice(libre.indexOf(l), 1); n++; usados++; }
       }
     });
     return res;
@@ -366,14 +371,15 @@
     Object.keys(layout.bloques).forEach(function (id) {
       var b = layout.bloques[id];
       if (z >= 19) {
-        var ll = aLL(b.x + b.cols * b.cw / 2, b.y - 0.9);
+        var ll = aLL(b.x + U.ancho(b) / 2, b.y - 0.9);
         if (bnd.contains(ll)) L.tooltip({ permanent: true, direction: 'center', className: 'etq etq-blq', interactive: false }).setLatLng(ll).setContent(esc(b.nombre)).addTo(capaEtq);
+        if (b.tipo !== 'cancha') { var cl = U.calle(b); L.polyline([aLL(cl[0][0], cl[0][1]), aLL(cl[1][0], cl[1][1])], { renderer: render, color: '#22D3EE', weight: 4, opacity: 0.9, dashArray: '6 4', interactive: false }).addTo(capaEtq); }
       }
       if (z < 21) return;
       celdas(b).forEach(function (x) {
         var p = pos[x.k], sg = cfg.color === 'sug' && planVista ? planVista[x.k] : null;
         if (!sg && (cfg.color === 'sug' || !p || !p.it || !p.it.length)) return;
-        var ll = aLL(b.x + (x.c + 0.5) * b.cw, b.y + (x.f + 0.5) * b.ch);
+        var mc = U.centro(b, x.f, x.c), ll = aLL(mc.x, mc.y);
         if (!bnd.contains(ll)) return;
         var t = sg ? sg.cods[0] : p.it.map(function (i) { return i.s; }).join('/');
         L.tooltip({ permanent: true, direction: 'center', className: 'etq', interactive: false }).setLatLng(ll).setContent(esc(t)).addTo(capaEtq);
@@ -577,7 +583,7 @@
   }
   function irA(k) {
     sel = k; var b = layout.bloques[k.split('|')[0]], fc = k.split('|')[1].split('-');
-    mapa.setView(aLL(b.x + (+fc[1] + 0.5) * b.cw, b.y + (+fc[0] + 0.5) * b.ch), Math.max(mapa.getZoom(), 21));
+    var mc = U.centro(b, +fc[0], +fc[1]); mapa.setView(aLL(mc.x, mc.y), Math.max(mapa.getZoom(), 21));
     panel(); restilar();
   }
   function descSku(s) {
@@ -603,6 +609,8 @@
         '<label class="campo">Tipo<select id="b-tipo"><option value="cancha"' + (b.tipo === 'cancha' ? ' selected' : '') + '>Cancha (frentes)</option><option value="piso"' + (b.tipo === 'piso' ? ' selected' : '') + '>Pallets en piso</option><option value="rack"' + (b.tipo === 'rack' ? ' selected' : '') + '>Rack</option></select></label></div>' +
         '<div class="grid2"><label class="campo">Filas<input id="b-filas" type="number" min="1" value="' + b.filas + '"></label><label class="campo">Posiciones por fila<input id="b-cols" type="number" min="1" value="' + b.cols + '"></label></div>' +
         '<div class="grid2"><label class="campo">Apilabilidad<input id="b-apil" type="number" min="1" max="6" value="' + b.apil + '"></label><label class="campo">Pallets por frente (fondo)<input id="b-prof" type="number" min="1" value="' + (b.prof || 1) + '"></label></div>' +
+        (b.tipo !== 'cancha' ? '<div class="grid2"><label class="campo">La fila 1 (calle del autoelevador) está<select id="b-giro">' + [[0, 'arriba'], [90, 'a la derecha'], [180, 'abajo'], [270, 'a la izquierda']].map(function (o) { return '<option value="' + o[0] + '"' + ((+b.giro || 0) === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' +
+          '<div class="campo">&nbsp;<button type="button" class="btn sec chico" id="b-rotar">Rotar grilla 90°</button></div></div><p class="nota">La línea celeste punteada del mapa marca la fila 1. Al rotar, el bloque no se mueve: se renumeran filas y posiciones, y los pallets de hoy quedan en su mismo lugar físico.</p>' : '') +
         '<div class="grid2"><label class="campo">Ancho posición (m)<input id="b-cw" value="' + b.cw + '"></label><label class="campo">Largo posición (m)<input id="b-ch" value="' + b.ch + '"></label></div>' +
         '<div class="grid2"><label class="campo">X (m)<input id="b-x" value="' + b.x + '"></label><label class="campo">Y (m)<input id="b-y" value="' + b.y + '"></label></div>' +
         '<p class="nota">Capacidad del bloque: ' + celdas(b).length + ' posiciones × ' + b.apil + ' × ' + (b.prof || 1) + ' = <b>' + celdas(b).length * b.apil * (b.prof || 1) + ' pallets</b></p>' +
@@ -636,10 +644,28 @@
         b[f] = v; guardarLayout(); dibujar(); panelEdit();
       };
     });
+    var rotarA = function (g) {
+      var mapaK = U.girar(b, g), re = function (o) { if (!o) return o; var n = {}; Object.keys(o).forEach(function (fc) { n[mapaK[fc] || fc] = o[fc]; }); return n; };
+      b.abc = re(b.abc); b.off = re(b.off);
+      var pre = b.id + '|', viejos = Object.keys(pos).filter(function (k) { return k.indexOf(pre) === 0; }), nuevos = {}, cambios = {};
+      viejos.forEach(function (k) { nuevos[pre + mapaK[k.slice(pre.length)]] = pos[k]; delete pos[k]; cambios[k.replace('|', '~')] = null; });
+      Object.keys(nuevos).forEach(function (k) { pos[k] = nuevos[k]; cambios[k.replace('|', '~')] = limpiar(nuevos[k]); });
+      guardarDia(); if (viejos.length) subir('patch', 'deposito/dias/' + DIA + '/pos', cambios);
+      if (fb && fb.sesion()) fb.get('deposito/asig').then(function (a) {
+        if (!a) return; var ch = {}, pf = b.id + '~';
+        Object.keys(a).forEach(function (k) { if (k.indexOf(pf) === 0) ch[k] = null; });
+        Object.keys(a).forEach(function (k) { if (k.indexOf(pf) === 0) ch[pf + mapaK[k.slice(pf.length)]] = a[k]; });
+        if (Object.keys(ch).length) subir('patch', 'deposito/asig', ch);
+      }).catch(function () {});
+      sel = null; guardarLayout(); dibujar(); panelEdit();
+      aviso('Grilla de ' + b.nombre + ' rotada: la fila 1 quedó ' + { 0: 'arriba', 90: 'a la derecha', 180: 'abajo', 270: 'a la izquierda' }[g] + '.' + (viejos.length ? ' Se renumeraron ' + viejos.length + ' posiciones cargadas de hoy.' : ''));
+    };
+    var bg = document.getElementById('b-giro'); if (bg) bg.onchange = function () { rotarA(+bg.value); };
+    var br0 = document.getElementById('b-rotar'); if (br0) br0.onclick = function () { rotarA(((+b.giro || 0) + 90) % 360); };
     var tg = document.getElementById('b-toggle');
     if (tg) tg.onclick = function () { var fc = sel.split('|')[1]; b.off = b.off || {}; if (b.off[fc]) delete b.off[fc]; else b.off[fc] = 1; guardarLayout(); dibujar(); panelEdit(); };
     document.getElementById('b-dup').onclick = function () {
-      var n = copia(b); n.id = 'Z' + Date.now().toString(36).toUpperCase(); n.nombre = b.nombre + ' (copia)'; n.y = b.y + b.filas * b.ch + 1;
+      var n = copia(b); n.id = 'Z' + Date.now().toString(36).toUpperCase(); n.nombre = b.nombre + ' (copia)'; n.y = b.y + U.alto(b) + 1;
       layout.bloques[n.id] = n; selB = n.id; sel = null; guardarLayout(); dibujar(); panelEdit();
     };
     document.getElementById('b-borrar').onclick = function () {
@@ -900,16 +926,20 @@
   }
   // posiciones para guardar los pallets de una estiba: primero las que el plan sugerido le da a esa familia, con lugar;
   // después posiciones vacías de la categoría de su clase de estibas; en orden de menor recorrido.
-  function posicionesPara(s, n) {
+  // dónde guardar un ingreso: mismo bloque que el SKU ya tiene (todo junto), ordenado por FEFO desde la fila 1,
+  // y si no está en el depósito, las posiciones del plan sugerido para su familia (ver ubicar.js y la pestaña Información)
+  function posicionesPara(s, n, v) {
     var pl = plan() || {}, a = datoAbc(s), fam = a ? a.f : '', cl = a ? a.e || 'C' : 'C';
+    var uso = U.usoDe(fam || (skus[s] && skus[s].d) || '');
     var cands = Object.keys(pl).filter(function (k) { var x = pl[k]; return x.tipo === 'alm' && (fam ? x.f === fam : x.cods.indexOf(String(s)) >= 0); })
       .sort(function (p, q) { return (pl[p].d || 0) - (pl[q].d || 0); });
-    var lib = function (k) { var b = layout.bloques[k.split('|')[0]]; return Math.max(0, capDe(b, k) - palDe(k)); };
-    var otras = [];
-    Object.keys(layout.bloques).forEach(function (id) { var b = layout.bloques[id]; if (b.tipo === 'cancha') return; celdas(b).forEach(function (c) { if (abcDe(c.k) === cl && !palDe(c.k) && cands.indexOf(c.k) < 0) otras.push(c.k); }); });
-    var r = [], usado = {};
-    cands.concat(otras).forEach(function (k) { var l = lib(k) - (usado[k] || 0); while (l > 0 && r.length < n) { r.push(k); usado[k] = (usado[k] || 0) + 1; l--; } });
-    return r;
+    var otras = [], resto = [];
+    Object.keys(layout.bloques).forEach(function (id) { var b = layout.bloques[id]; if (b.tipo === 'cancha') return; celdas(b).forEach(function (c) { if (palDe(c.k) || cands.indexOf(c.k) >= 0) return; (abcDe(c.k) === cl ? otras : resto).push(c.k); }); });
+    var r = U.ubicar({ bloques: layout.bloques, celdas: celdas, items: function (k) { return pos[k] && pos[k].it || []; }, cap: function (k) { return capDe(layout.bloques[k.split('|')[0]], k); },
+      s: s, n: n, v: v || '', uso: uso, respaldo: cands.concat(otras, resto) });
+    var lista = []; r.dest.forEach(function (d) { for (var i = 0; i < d.n; i++) lista.push(d.k); });
+    lista.mov = r.mov; lista.falta = r.falta;
+    return lista;
   }
   function cortoCelda(k) { var p = k.split('|'), b = layout.bloques[p[0]], fc = p[1].split('-'); return (b ? b.nombre.replace(/^Zona /, '') : p[0]) + ' F' + (+fc[0] + 1) + ' P' + (+fc[1] + 1); }
   var REC = leer('ldDepRecepcion', { planta: 'QUILMES', copias: 2 });
@@ -940,7 +970,8 @@
         (m ? '<span>Apilabilidad ' + esc(m.ap) + ' · ' + esc(m.bp) + ' bultos/pallet · ' + esc(m.pi) + ' pisos · ' + esc(m.kg) + ' kg</span>' : '<span style="color:#B7791F">No está en el maestro de estibas</span>') +
         (bloq ? '<span>Bloqueo: <b>' + fLarga(bloq) + '</b> (semana ' + semanaIso(bloq) + ')' + (dBloq < 0 ? ' · <b style="color:#C0392B">YA BLOQUEADO</b>' : dBloq <= 30 ? ' · <b style="color:#B7791F">en ' + dBloq + ' días</b>' : '') + '</span>' : '') +
         (maestro && maestro.cond && maestro.cond[f.s] ? '<span style="color:#B7791F">' + esc(maestro.cond[f.s]) + '</span>' : '') +
-        (f.n ? '<span>Posiciones sugeridas: ' + esc(posicionesPara(f.s, +f.n).map(cortoCelda).filter(function (x, i, l) { return l.indexOf(x) === i; }).slice(0, 6).join(' · ') || 'sin lugar libre en su zona') + '</span>' : '') +
+        (f.n ? (function () { var ps = posicionesPara(f.s, +f.n, f.v); return '<span>Posiciones sugeridas: <b>' + esc(ps.map(cortoCelda).filter(function (x, i, l) { return l.indexOf(x) === i; }).slice(0, 6).join(' · ') || 'sin lugar libre') + '</b>' + (ps.falta ? ' · <b style="color:#C0392B">faltan lugares para ' + ps.falta + ' pallets</b>' : '') + '</span>' +
+          (ps.mov.length ? '<span style="color:#B7791F"><b>Antes, mover (FEFO):</b> ' + esc(U.textoMov(layout.bloques, ps.mov)) + '</span>' : ''); })() : '') +
         '</div>' : '') +
       '<div class="fila-btn"><button type="button" class="btn prim" id="r-imp"' + (f.s && f.v && +f.n > 0 ? '' : ' disabled') + '>Registrar e imprimir frentes</button>' +
       (estibasHoy.ult ? '<button type="button" class="btn sec" id="r-reimp">Reimprimir la última (' + esc(estibasHoy.ult.s) + ' · ' + estibasHoy.ult.n + ' pallets)</button>' : '') + '</div>' +
@@ -971,9 +1002,10 @@
     var e = { id: id, s: f.s, d: skus[f.s] ? skus[f.s].d : descSku(f.s), v: f.v, l: f.l || '', n: n, b: +f.b || 0, planta: f.planta || '', tr: f.tr || '', chofer: f.chofer || '', verif: f.verif || '', recib: f.recib || '', com: f.com || '',
       t: Date.now(), dia: hoy(), u: yo ? yo.usuario : '', bloq: bloqueoDe(f.s, f.v), cl: a ? a.e || '' : '', copias: +f.copias || 2,
       neg: m ? m.neg : '', ap: m ? m.ap : '', bp: m ? m.bp : (skus[f.s] && +skus[f.s].bp) || '', pi: m ? m.pi : '', bpiso: m ? m.bpiso : '', kg: m ? m.kg : '',
-      cond: maestro && maestro.cond ? maestro.cond[f.s] || '' : '', sug: posicionesPara(f.s, n) };
+      cond: maestro && maestro.cond ? maestro.cond[f.s] || '' : '', sug: posicionesPara(f.s, n, f.v) };
+    e.mov = e.sug.mov || [];
     estibasHoy.ult = e; guardar('ldDepEstibas', estibasHoy);
-    var rec = Object.assign({}, e); rec.sug = e.sug.map(function (k) { return k.replace('|', '~'); });
+    var rec = Object.assign({}, e); rec.sug = e.sug.map(function (k) { return k.replace('|', '~'); }); rec.mov = e.mov.map(function (m) { return { n: m.n, v: m.v, de: m.de.replace('|', '~'), a: m.a.replace('|', '~') }; });
     subir('put', 'deposito/estibas/' + id, rec);
     if (!fb || !fb.sesion()) aviso('Sin sesión: el frente se imprime pero la estiba no queda registrada en Firebase.');
     imprimirFrentes(e);
@@ -1002,35 +1034,35 @@
   }
   var CSS_FRENTE = '@page{size:A4 portrait;margin:6mm}*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#000}' +
     '.hoja{height:284mm;display:flex;flex-direction:column;justify-content:space-between;page-break-after:always}.hoja:last-child{page-break-after:auto}' +
-    '.fr{height:139mm;border:2px solid #000;display:grid;grid-template-columns:38mm 1fr 44mm;grid-template-rows:12mm 16mm 1fr;font-size:3.2mm}' +
-    '.top .lg{padding:.5mm 1.5mm;align-items:center}.top .lg img{height:10.5mm;display:block}.fr.fres{border:1.4mm solid #C00}.fres .top{background:#C00;color:#fff}.fres .top div{border-color:#fff}' +
+    '.fr{height:139mm;border:2px solid #000;display:grid;grid-template-columns:38mm 1fr 44mm;grid-template-rows:10mm 16mm 1fr;font-size:3.2mm}' +
+    '.izq .lgi{margin-top:auto;text-align:center;padding-top:1mm}.izq .lgi img{width:24mm;display:inline-block}.der .lgd{margin-top:auto;text-align:center;padding:1mm 2mm 2mm}.der .lgd img{width:34mm;display:inline-block}.fr.fres{border:1.4mm solid #C00}.fres .top{background:#C00;color:#fff}.fres .top div{border-color:#fff}' +
     '.corte{border-top:1px dashed #888;height:0}.top{grid-column:1/4;display:flex;border-bottom:1px solid #000}.top div{padding:1mm 2mm;border-right:1px solid #000;display:flex;flex-direction:column;justify-content:center}.top div:last-child{border:0;margin-left:auto}' +
     '.top b{font-size:4mm}.prod{grid-column:2/4;background:#000;color:#fff;font-weight:700;font-size:7.5mm;display:flex;align-items:center;padding:0 3mm;overflow:hidden;white-space:nowrap}' +
     '.izq{grid-row:2/4;border-right:1px solid #000;padding:1.5mm;display:flex;flex-direction:column;gap:1.4mm}.izq .k{font-size:2.6mm;font-weight:700;text-decoration:underline}.izq .v{border:1px solid #000;text-align:center;font-weight:700;font-size:4.5mm;padding:.4mm}' +
-    '.fila.com{min-height:15mm;align-items:stretch}.fila.com .et{font-size:3.3mm;display:flex;align-items:center}.fila.com .txt{flex:1;font-weight:700;font-size:4.2mm;line-height:1.2;padding:1mm 2mm;border-left:1px solid #000;display:flex;align-items:center}.fila.com.alerta .txt{background:#C00;color:#fff}' +
+    '.fila.com{min-height:15mm;align-items:stretch}.fila.com .et{font-size:3mm;display:flex;align-items:center}.fila.com .txt{flex:1;font-weight:700;font-size:4.2mm;line-height:1.2;padding:1mm 2mm;border-left:1px solid #000;display:flex;align-items:center}.fila.com.alerta .txt{background:#C00;color:#fff}' +
     '.cen{display:grid;grid-template-rows:auto auto auto auto 1fr;border-right:1px solid #000}.fila{display:flex;align-items:center;border-bottom:1px solid #000;min-height:18mm}.fila .et{width:24mm;font-weight:700;font-size:4.2mm;padding-left:2mm}' +
     '.fila .gr{flex:1;background:#000;color:#fff;font-weight:700;font-size:14mm;text-align:center;line-height:1.05}.fila .gr.blanco{background:#fff;color:#000}' +
     '.der{display:flex;flex-direction:column}.der .c{border-bottom:1px solid #000;padding:1.2mm 2mm}.der .c b{display:block;font-size:5mm}.der .c small{font-size:2.6mm;font-weight:700;text-decoration:underline}' +
-    '.alm{font-size:16mm!important;text-align:center}.qr{flex:1;display:flex;align-items:center;justify-content:center;padding:1.5mm}.qr svg{width:36mm;height:36mm}' +
-    '.pie{padding:1.2mm 2mm;font-size:3.1mm}.pie .sug{font-size:4.2mm;font-weight:700}.pie .cond{background:#FFF3B0;padding:1mm;margin-top:1mm}.bloq{color:#000}.bloqueado{background:#C00!important;color:#fff!important}';
+    '.alm{font-size:16mm!important;text-align:center}.qr{display:flex;align-items:center;justify-content:center;padding:2mm 1.5mm}.qr svg{width:32mm;height:32mm}' +
+    '.pie{padding:1.2mm 2mm;font-size:3.1mm}.pie .sug{font-size:4.2mm;font-weight:700}.pie .cond{background:#FFF3B0;padding:1mm;margin-top:1mm}.pie .mov{font-size:3.6mm;font-weight:700;margin-top:1mm;border:1px solid #000;padding:1mm}.bloq{color:#000}.bloqueado{background:#C00!important;color:#fff!important}';
   function frenteHtml(e, i) {
     var sug = e.sug && e.sug[i - 1] ? cortoCelda(e.sug[i - 1]) : '';
     var dB = e.bloq ? Math.round((new Date(e.bloq) - new Date(hoy())) / 864e5) : null;
     return '<div class="fr' + (e.fres ? ' fres' : '') + '">' +
-      '<div class="top"><div class="lg">' + (LOGOS.lt ? '<img src="' + LOGOS.lt + '" alt="Logística Total">' : '') + '</div><div><small>' + (e.fres ? 'PLANILLA SKU FRESCURA' : 'FRENTE DE ESTIBA') + '</small><b>' + esc(e.neg || '') + '</b></div><div><small>' + (e.fres ? 'EMITIDA' : 'INGRESO AL CD') + '</small><b>' + esc(new Date(e.t).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' })) + '</b></div>' +
-      '<div><small>PL. ORIGEN</small><b>' + esc(e.planta || '–') + '</b></div><div><small>VERIFICÓ</small><b>' + esc(e.verif || '') + '</b></div><div><small>ESTIBA</small><b>' + esc(e.id) + '</b></div><div class="lg">' + (LOGOS.dpo ? '<img src="' + LOGOS.dpo + '" alt="DPO">' : '') + '</div></div>' +
+      '<div class="top"><div><small>' + (e.fres ? 'PLANILLA SKU FRESCURA' : 'FRENTE DE ESTIBA') + '</small><b>' + esc(e.neg || '') + '</b></div><div><small>' + (e.fres ? 'EMITIDA' : 'INGRESO AL CD') + '</small><b>' + esc(new Date(e.t).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' })) + '</b></div>' +
+      '<div><small>PL. ORIGEN</small><b>' + esc(e.planta || '–') + '</b></div><div><small>VERIFICÓ</small><b>' + esc(e.verif || '') + '</b></div><div><small>ESTIBA</small><b>' + esc(e.id) + '</b></div></div>' +
       '<div class="izq"><div class="k">PALLET</div><div class="v" style="font-size:7mm">' + i + '/' + e.n + '</div><div class="k">APILABILIDAD</div><div class="v">' + esc(e.ap || '–') + '</div>' +
       '<div class="k">BUL X PALLET</div><div class="v">' + esc(e.bp || '–') + '</div><div class="k">PISOS</div><div class="v">' + esc(e.pi || '–') + '</div><div class="k">BUL X PISO</div><div class="v">' + esc(e.bpiso || '–') + '</div>' +
-      '<div class="k">PESO</div><div class="v">' + (e.kg ? esc(Number(e.kg).toLocaleString('es-AR')) + ' kg' : '–') + '</div><div class="k">RECIBIÓ</div><div class="v" style="font-size:3.4mm">' + esc(e.recib || '') + '</div></div>' +
+      '<div class="k">PESO</div><div class="v">' + (e.kg ? esc(Number(e.kg).toLocaleString('es-AR')) + ' kg' : '–') + '</div><div class="k">RECIBIÓ</div><div class="v" style="font-size:3.4mm">' + esc(e.recib || '') + '</div>' + (LOGOS.dpo ? '<div class="lgi"><img src="' + LOGOS.dpo + '" alt="DPO"></div>' : '') + '</div>' +
       '<div class="prod">' + esc(e.d || '') + '</div>' +
       '<div class="cen"><div class="fila"><span class="et">SKU</span><span class="gr">' + esc(e.s) + '</span></div>' +
       '<div class="fila"><span class="et">VTO</span><span class="gr">' + esc(fLarga(e.v)) + '</span></div>' +
       '<div class="fila"><span class="et">BLOQUEO</span><span class="gr' + (dB != null && (dB < 0 || e.fres) ? ' bloqueado' : ' blanco') + '">' + esc(e.bloq ? fLarga(e.bloq) : '–') + '</span></div>' +
       '<div class="fila com' + (e.fres ? ' alerta' : '') + '"><span class="et">COMENTARIO</span><span class="txt">' + esc(e.com || '') + '</span></div>' +
       '<div class="pie">' + (sug ? (e.fres ? 'Posición: ' : 'Posición sugerida: ') + '<span class="sug">' + esc(sug) + '</span>' : 'Posición: a definir') + (e.l ? ' · Lote ' + esc(e.l) : '') + (e.tr ? ' · TR ' + esc(e.tr) : '') + (e.chofer ? ' · Chofer ' + esc(e.chofer) : '') +
-      (e.cond ? '<div class="cond">' + esc(e.cond) + '</div>' : '') + '</div></div>' +
+      (e.mov && e.mov.length ? '<div class="mov">Antes de guardar, mover (FEFO): ' + esc(U.textoMov(layout.bloques, e.mov)) + '</div>' : '') + (e.cond ? '<div class="cond">' + esc(e.cond) + '</div>' : '') + '</div></div>' +
       '<div class="der"><div class="c"><small>BULTOS</small><b>' + esc(e.b || '–') + '</b></div><div class="c"><small>SEMANA BLOQUEO</small><b>' + (e.bloq ? semanaIso(e.bloq) : '–') + '</b></div>' +
-      '<div class="c"><small>ALMACENAMIENTO</small><b class="alm">' + esc(e.cl || '–') + '</b></div><div class="qr" data-qr="' + i + '"></div></div></div>';
+      '<div class="c"><small>ALMACENAMIENTO</small><b class="alm">' + esc(e.cl || '–') + '</b></div><div class="qr" data-qr="' + i + '"></div>' + (LOGOS.lt ? '<div class="lgd"><img src="' + LOGOS.lt + '" alt="Logística Total"></div>' : '') + '</div></div>';
   }
   function imprimirFrentes(e) {
     var cuerpo = '', qrs = [];
@@ -1201,6 +1233,60 @@
       var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = 'lotowarehouse-maestro-estibas-' + hoy() + '.csv';
       document.body.appendChild(a); a.click(); a.remove();
     };
+  }
+
+  // ---------- pestaña Información: manual de uso y reglas de decisión ----------
+  function vistaInfo() {
+    var el = document.getElementById('v-info'), cortes = '85% / 95%';
+    var sec = function (t, h) { return '<div class="caja-b info"><h2>' + t + '</h2>' + h + '</div>'; };
+    el.innerHTML = '<div class="info-grid">' +
+      sec('Qué es LoToWarehouse', '<p>Es el mapa vivo del depósito del CD Neuquén (DPO, pilar Almacén, 1.1 Optimización de layout). Tiene dos partes que comparten los mismos datos:</p>' +
+        '<ul><li><b>Esta web</b>: la usa la PC del depósito y la supervisión. Sirve para ver el mapa, el ABC y la ocupación, imprimir frentes de estiba y planillas de frescura, y editar el layout.</li>' +
+        '<li><b>La app del celular</b> (<a href="movil/" target="_blank">movil/</a>): la usan los operarios en el piso. Sirve para escanear QR, ingresar, mover, abastecer canchas y hacer inventario.</li></ul>' +
+        '<p>Todo se guarda en Firebase por día. Cada día arranca con lo que quedó el día anterior. Arriba a la derecha se ve si los cambios ya se enviaron.</p>') +
+      sec('Las pestañas', '<dl class="info-dl">' +
+        '<dt>Información</dt><dd>Este manual.</dd>' +
+        '<dt>Mapa</dt><dd>El croquis con todas las posiciones. Arriba hay tres modos: <b>Posiciones</b> (tocás una posición y cargás SKU, pallets, vencimiento y categoría), <b>Editar layout</b> (bloques, filas, posiciones, apilabilidad, de qué lado está la fila 1 y rotar la grilla) y <b>Alinear grillas</b> (encaja el croquis sobre el satélite).<br>' +
+        'Los botones de color pintan el mapa: <b>Ocupación</b> (lleno, parcial o vacío), <b>ABC</b> (categoría de cada posición), <b>Adherencia ABC</b> (verde = el producto está en su zona; rojo = hay que acercarlo; ámbar = hay que alejarlo), <b>Plan sugerido</b> (qué debería ir en cada lugar), <b>Frescura</b> (rojo = bloqueado o vencido; ámbar = cerca del bloqueo) y <b>Por SKU</b>.<br>La línea celeste punteada de cada bloque marca la fila 1, la que da a la calle del autoelevador.</dd>' +
+        '<dt>Ocupación</dt><dd>Pallets contra capacidad por zona y por SKU.</dd>' +
+        '<dt>ABC</dt><dd>Adherencia al ABC (R1.1.5): total, por cancha y por zona, con un gráfico por día. Lista los productos fuera de su zona con el lugar sugerido. Se puede descargar el CSV y el plan sugerido.</dd>' +
+        '<dt>Recepción</dt><dd>Se carga el ingreso (SKU, vencimiento, pallets, lote, planta, TR, chofer, verificó, recibió y comentario) y se imprimen los frentes de estiba con QR, uno por pallet. Muestra el bloqueo, la clase ABC, la posición sugerida y los pallets que hay que mover antes por FEFO. También imprime los carteles QR de cada posición.</dd>' +
+        '<dt>Frescura</dt><dd>Lista los pallets bloqueados o cerca del bloqueo e imprime la <b>planilla SKU frescura</b>: el mismo frente, en rojo, con el aviso en el comentario.</dd>' +
+        '<dt>SKUs</dt><dd>El maestro de artículos y el <b>maestro de estibas</b> (bultos por pallet, apilabilidad, pisos, peso, vida útil, días de bloqueo y condición específica). Se carga y se corrige desde acá; ya no hace falta el Excel.</dd>' +
+        '<dt>Usuarios</dt><dd>Solo la ve el supervisor. Define quién entra y con qué rol.</dd></dl>') +
+      sec('El celular, paso a paso', '<ol>' +
+        '<li><b>Llega el camión.</b> En la PC (Recepción) o en el celular (Ingreso) se cargan los datos y se imprimen los frentes con QR. <b>Eso todavía no suma stock</b>: la estiba queda en "Pendientes de ubicar".</li>' +
+        '<li><b>Se guarda cada pallet.</b> Con "Escanear QR" se escanea el frente, después "Guardar" y se escanea el cartel de la posición (o se toca en el plano). Recién ahí el pallet cuenta en el sistema, con su vencimiento y su lote.</li>' +
+        '<li><b>Mover.</b> Se escanea el frente, después "Mover" y se escanea el destino.</li>' +
+        '<li><b>Abastecer una cancha.</b> Se escanea el cartel del frente de la cancha y se toca "Abastecer este frente".</li>' +
+        '<li>Si un frente no se lee, se puede escribir el código. Los frentes que faltan se reimprimen desde Pendientes de ubicar.</li></ol>') +
+      sec('Cómo se decide si un producto es A, B o C', '<p>La clase <b>no se carga a mano</b>: la calcula el Tablero Depósito con las ventas de Chess y la publica todos los días. LoToWarehouse la baja al abrir.</p>' +
+        '<ul><li><b>Producto = familia</b> (unidad de negocio + marca + calibre + sabor). Los códigos que son el mismo producto físico suman juntos.</li>' +
+        '<li>Se ordenan las familias de mayor a menor. Es <b>A</b> mientras el acumulado de las anteriores no llega al 85%, <b>B</b> hasta el 95% y <b>C</b> el resto (cortes ' + cortes + ').</li>' +
+        '<li><b>Canchas de picking</b>: ABC por <b>bultos</b> de los últimos 3 meses cerrados.</li>' +
+        '<li><b>Almacenamiento (pallets en piso, alero, racks)</b>: ABC por <b>pallets</b> de los últimos 6 meses cerrados.</li>' +
+        '<li>Un código que no tuvo venta cuenta como C. Cada posición tiene su categoría A/B/C (la zona). La adherencia es el % de posiciones donde la clase del producto coincide con la categoría de la zona.</li></ul>' +
+        (abcProd ? '<p class="nota">ABC vigente: ' + esc(abcProd.mes || '') + ' (' + Object.keys(abcProd.articulos || {}).length + ' códigos).</p>' : '<p class="nota">Todavía no se bajó el ABC.</p>')) +
+      sec('Dónde va cada pallet que ingresa', '<p>La posición sugerida que aparece en Recepción, en el Ingreso del celular y en el frente se decide así, en este orden:</p><ol>' +
+        '<li><b>El litro va solo al alero.</b> La cerveza de litro en vidrio solo se sugiere en los bloques de litro del alero (litro tipo A, B y C). El pulmón de lata solo recibe latas. Ningún otro producto va a esos bloques.</li>' +
+        '<li><b>Todos los pallets de un SKU, juntos.</b> Si el SKU ya está en el depósito, el ingreso va al bloque donde tiene más pallets: a sus posiciones con lugar y a las vacías más cercanas, primero en la misma columna (de la fila 1 hacia el fondo) y después en las columnas de al lado.</li>' +
+        '<li><b>FEFO desde la calle.</b> La fila 1 es la que ve la calle del autoelevador. En ese bloque los pallets quedan ordenados por vencimiento: el más viejo adelante y el más nuevo al fondo.<ul>' +
+          '<li>Si llega mercadería <b>con mejor fecha</b> y el fondo está ocupado con fecha más vieja, se sugiere: "posición sugerida X; antes, mover los pallets anteriores de Y a Z (adelante)".</li>' +
+          '<li>Si llega con <b>peor fecha</b>, va adelante y se sugiere correr al fondo lo más nuevo.</li>' +
+          '<li>Los pallets sin vencimiento cargado no se mueven.</li></ul>' +
+          'Esos movimientos aparecen en Recepción, en el celular y en el frente impreso ("Antes de guardar, mover (FEFO)").</li>' +
+        '<li><b>Si el SKU no está en el depósito</b>, se usan los lugares del <b>plan sugerido</b> para su familia (los de menos recorrido según su clase de estibas). Si no hay, se usa otra posición vacía de su categoría, agrupando todo alrededor de la primera.</li>' +
+        '<li>Si no alcanza el lugar, se avisa cuántos pallets quedan sin posición.</li></ol>') +
+      sec('Cómo se arma el plan sugerido', '<ul><li><b>Canchas</b>: dentro de cada cancha se reacomodan los SKU que ya tiene. Los más rápidos de picking van a los frentes A y, entre iguales, a los más cercanos a la reposición, que entra por la derecha. El pedido terminado se deja arriba para verificar.</li>' +
+        '<li><b>Almacenamiento</b>: cada familia recibe una cantidad de lugares según su % de pallets. En orden de ranking, toma las posiciones con menos recorrido de autoelevador: desde el alero de carga y descarga hasta la posición, y de ahí a la punta derecha de cada cancha (pesada por lo que se pickea en ella). Cada familia arranca en su mejor lugar y se completa en el mismo bloque y la misma columna, así queda todo junto. El litro solo va al alero de litro y el pulmón solo recibe latas.</li>' +
+        '<li>Es una sugerencia: no mueve nada. Se usa para decidir reacomodos y como respaldo de las posiciones sugeridas.</li></ul>') +
+      sec('Frescura y bloqueo', '<ul><li><b>Bloqueo</b> = vencimiento − días de bloqueo del maestro de estibas. Desde esa fecha el producto no se despacha. Si el SKU no está en el maestro, se usa el vencimiento.</li>' +
+        '<li>En la pestaña Frescura y en el mapa se marcan en rojo los bloqueados o vencidos y en ámbar los que se bloquean dentro del margen elegido (30 días por defecto).</li>' +
+        '<li>Al escanear un frente, el celular avisa si ya hay pallets con fecha más vieja (FEFO) y si el pallet está bloqueado.</li></ul>') +
+      sec('Rotar las grillas (fila 1 = calle)', '<p>En <b>Mapa → Editar layout</b>, tocá una posición del bloque y elegí de qué lado está la fila 1 (arriba, a la derecha, abajo o a la izquierda), o tocá "Rotar grilla 90°".</p><ul>' +
+        '<li>El bloque no se mueve. Se renumeran las filas y las posiciones para que la fila 1 sea la que da a la calle, y los pallets cargados hoy quedan en su mismo lugar físico.</li>' +
+        '<li>Los carteles QR de ese bloque hay que reimprimirlos, porque cambia el número de fila y posición.</li></ul>') +
+      '</div>';
   }
 
   // ---------- vista SKUs ----------
@@ -1394,7 +1480,7 @@
   // ---------- vistas y controles ----------
   var vista = 'mapa';
   function irVista(v) {
-    if (['mapa', 'ocupacion', 'abc', 'recepcion', 'frescura', 'skus', 'usuarios'].indexOf(v) < 0 || (v === 'usuarios' && !(fb && fb.sesion() && puede('usuarios')))) v = 'mapa';
+    if (['info', 'mapa', 'ocupacion', 'abc', 'recepcion', 'frescura', 'skus', 'usuarios'].indexOf(v) < 0 || (v === 'usuarios' && !(fb && fb.sesion() && puede('usuarios')))) v = 'mapa';
     vista = v;
     document.querySelectorAll('nav.tabs a').forEach(function (a) { a.classList.toggle('act', a.dataset.v === v); });
     document.getElementById('v-mapa').hidden = v !== 'mapa';
@@ -1403,6 +1489,7 @@
     document.getElementById('v-abc').hidden = v !== 'abc';
     document.getElementById('v-recepcion').hidden = v !== 'recepcion';
     document.getElementById('v-frescura').hidden = v !== 'frescura';
+    document.getElementById('v-info').hidden = v !== 'info';
     document.getElementById('v-usuarios').hidden = v !== 'usuarios';
     if (v === 'mapa') { mapa.invalidateSize(); panel(); restilar(); }
     if (v === 'ocupacion') vistaOcupacion();
@@ -1410,6 +1497,7 @@
     if (v === 'abc') vistaAbc();
     if (v === 'recepcion') vistaRecepcion();
     if (v === 'frescura') vistaFrescura();
+    if (v === 'info') vistaInfo();
     if (v === 'usuarios') vistaUsuarios();
   }
 
@@ -1518,7 +1606,7 @@
   if (abcNuevo) guardarLayout();
   abrirDia(DIA);
   var b0 = L.latLngBounds(celdaPoly(layout.bloques[Object.keys(layout.bloques)[0]], 0, 0));
-  Object.keys(layout.bloques).forEach(function (id) { var b = layout.bloques[id]; b0.extend(aLL(b.x, b.y)); b0.extend(aLL(b.x + b.cols * b.cw, b.y + b.filas * b.ch)); });
+  Object.keys(layout.bloques).forEach(function (id) { var b = layout.bloques[id]; b0.extend(aLL(b.x, b.y)); b0.extend(aLL(b.x + U.ancho(b), b.y + U.alto(b))); });
   mapa.fitBounds(b0.pad(0.08));
   fetch('skus.json', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
     if (j && Object.keys(j).length > Object.keys(skus).length) { skus = j; guardar('ldDepSkus', skus); panel(); }

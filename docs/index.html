@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow+Semi+Condensed:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css?v=b8d4ab">
-<link rel="stylesheet" href="deposito.css?v=qr1204">
+<link rel="stylesheet" href="deposito.css?v=lg1205">
 </head>
 <body>
 <header class="barra">
@@ -25,6 +25,7 @@
   <button type="button" id="b-sync" class="sync"><span class="luz"></span><span id="sync-txt">Solo en este navegador</span></button>
 </header>
 <nav class="tabs">
+  <a href="#info" data-v="info">Información</a>
   <a href="#mapa" data-v="mapa" class="act">Mapa</a>
   <a href="#ocupacion" data-v="ocupacion">Ocupación</a>
   <a href="#abc" data-v="abc">ABC</a>
@@ -62,6 +63,7 @@
 <section id="v-abc" class="vista" hidden></section>
 <section id="v-recepcion" class="vista" hidden></section>
 <section id="v-frescura" class="vista" hidden></section>
+<section id="v-info" class="vista" hidden></section>
 <section id="v-skus" class="vista" hidden></section>
 <section id="v-usuarios" class="vista" hidden></section>
 
@@ -81,7 +83,8 @@
 <script src="firebase-config.js?v=b8d4ab"></script>
 <script src="lt-firebase.js?v=b8d4ab"></script>
 <script src="semilla.js?v=plan1204"></script>
-<script src="logos.js?v=fr1204"></script>
-<script src="deposito.js?v=fr1204"></script>
+<script src="logos.js?v=lg1205"></script>
+<script src="ubicar.js?v=lg1205"></script>
+<script src="deposito.js?v=lg1205"></script>
 </body>
 </html>
