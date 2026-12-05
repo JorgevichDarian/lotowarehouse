@@ -80,6 +80,7 @@
     guardar(claveDia(DIA), { pos: pos, desde: desde });
     var r = calcular(); resumenes[DIA] = { pal: r.pal, cap: r.cap, pos: r.posT, posOc: r.posOc, skus: r.nSkus };
     if (abcProd) { var ad = adherencia().tot; if (ad.n) { resumenes[DIA].adh = pct(ad.ok, ad.n); resumenes[DIA].abcMes = abcProd.mes; } }
+    try { var kk = kpis(); ['adhDep', 'adhCan', 'occ', 'm2Oc', 'm3Dens'].forEach(function (c) { if (kk[c] != null) resumenes[DIA][c] = kk[c]; }); } catch (e) { }
     guardar('ldDepResumen', resumenes);
     subir('patch', 'deposito/resumen', obj(DIA, resumenes[DIA]));
   }
@@ -1235,6 +1236,119 @@
     };
   }
 
+  // ---------- Indicadores DPO 1.1 (adherencia ABC) y 1.2 (capacidad, m² y m³) ----------
+  var KPI_DEF = { m2Total: 0, m2NoAlm: 0, hLibre: 8, hPallet: 1.4, metaAdh: 90 };
+  function kpiPar() { return Object.assign({}, KPI_DEF, layout.kpi || {}); }
+  // superficie que ocupan los bloques (si no se cargó la superficie cubierta del depósito, se estima con el rectángulo que los contiene)
+  function areaBloques() {
+    var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    Object.keys(layout.bloques).forEach(function (id) { var b = layout.bloques[id]; x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + U.ancho(b)); y1 = Math.max(y1, b.y + U.alto(b)); });
+    return x1 > x0 ? (x1 - x0) * (y1 - y0) : 0;
+  }
+  function kpis() {
+    var P = kpiPar(), ad = adherencia(), r = { m2Alm: 0, m2Oc: 0, m3Alm: 0, m3Oc: 0, cap: 0, pal: 0, porTipo: {} };
+    Object.keys(layout.bloques).forEach(function (id) {
+      var b = layout.bloques[id], t = r.porTipo[b.tipo] || (r.porTipo[b.tipo] = { m2: 0, m2Oc: 0, m3: 0, m3Oc: 0, cap: 0, pal: 0 });
+      celdas(b).forEach(function (c) {
+        var a = b.cw * b.ch, cap = capDe(b, c.k), pal = palDe(c.k), prof = b.prof || 1;
+        var hMax = Math.min(apilDe(b, c.k) * P.hPallet, P.hLibre), hOc = Math.min(Math.ceil(pal / prof) * P.hPallet, P.hLibre);
+        r.m2Alm += a; r.m3Alm += a * hMax; r.cap += cap; r.pal += pal; t.m2 += a; t.m3 += a * hMax; t.cap += cap; t.pal += pal;
+        if (pal > 0) { r.m2Oc += a; r.m3Oc += a * hOc; t.m2Oc += a; t.m3Oc += a * hOc; }
+      });
+    });
+    var est = !(+P.m2Total > 0), m2Tot = est ? areaBloques() : +P.m2Total, m2Util = Math.max(1, m2Tot - (+P.m2NoAlm || 0)), m3Tot = m2Util * P.hLibre;
+    var adh = function (o) { return o && o.n ? pct(o.ok, o.n) : null; };
+    return {
+      P: P, estimado: est, m2Tot: m2Tot, m2Util: m2Util, m3Tot: m3Tot, r: r,
+      adhGen: adh(ad.tot), adhDep: adh(ad.tipo['Pallets en piso']), adhCan: adh(ad.tipo['Canchas de picking']), ad: ad,
+      occ: pct(r.pal, r.cap),
+      m2Alm: pct(r.m2Alm, m2Util),        // cuánto del depósito está asignado a almacenar (R1.2.3)
+      m2Oc: pct(r.m2Oc, r.m2Alm),         // de lo asignado, cuánto tiene pallets hoy
+      m3Dens: pct(r.m3Oc, m3Tot),         // densidad: m³ ocupados / m³ del depósito (R1.2.2)
+      m3Dis: pct(r.m3Alm, m3Tot),         // densidad de diseño (capacidad cúbica / m³ del depósito)
+      m3Oc: pct(r.m3Oc, r.m3Alm)          // de la capacidad cúbica, cuánto se usa
+    };
+  }
+  // carta de control de ocupación (Handbook Almacén 1.2)
+  function reglaOcup(p) {
+    return p > 100 ? ['Sobreocupación', '#C0392B', 'Avisar a tráfico y pedir bajar el DT de producto con +4 días de venta.']
+      : p >= 95 ? ['Sobreocupación moderada', '#E67E22', 'Avisar a tráfico y pedir bajar el DT de producto con +6 días de venta.']
+        : p >= 85 ? ['Ocupación OK', '#2E9E44', 'Operar normal y abastecer según forecast y venta del día.']
+          : p >= 80 ? ['Subocupación moderada', '#E6A700', 'Avisar a tráfico y pedir subir stock de producto A.']
+            : ['Subocupación', '#B7791F', 'Avisar a tráfico y pedir subir stock de producto A y B.'];
+  }
+  function chispa(campo, color, max) {
+    var dias = Object.keys(resumenes).filter(function (d) { return resumenes[d][campo] != null; }).sort().slice(-30);
+    if (dias.length < 2) return '<div class="chispa vacia">El histórico se arma con un dato por día.</div>';
+    var W = 220, H = 44, vs = dias.map(function (d) { return +resumenes[d][campo]; }), top = max || Math.max.apply(null, vs.concat([1]));
+    var pts = vs.map(function (v, i) { return (i * (W - 6) / (vs.length - 1) + 3).toFixed(1) + ',' + (H - 4 - (H - 8) * Math.min(v, top) / top).toFixed(1); });
+    return '<svg class="chispa" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="Últimos ' + dias.length + ' días"><polyline fill="none" stroke="' + color + '" stroke-width="2" points="' + pts.join(' ') + '"/><title>' + dias.map(function (d, i) { return fdia(d) + ': ' + vs[i] + '%'; }).join('\n') + '</title></svg>';
+  }
+  function semanaDe(d) { var x = new Date(d + 'T12:00:00'), w = (x.getDay() + 6) % 7; x.setDate(x.getDate() - w); return x.toISOString().slice(0, 10); }
+  var pedidosHoy = null;
+  function vistaIndicadores() {
+    var el = document.getElementById('v-kpi'), k = kpis(), P = k.P, ro = reglaOcup(k.occ);
+    var f1 = function (v) { return v == null ? '–' : v.toLocaleString('es-AR') + '%'; };
+    var fm = function (v) { return Math.round(v).toLocaleString('es-AR'); };
+    var colAdh = function (v) { return v == null ? '#98A2B3' : v >= P.metaAdh ? '#2E9E44' : v >= P.metaAdh - 10 ? '#E6A700' : '#C0392B'; };
+    var tarjeta = function (tit, v, color, sub, campo, max) { return '<div class="kpi-t"><span class="kpi-n">' + tit + '</span><b style="color:' + color + '">' + f1(v) + '</b><span class="sub">' + sub + '</span>' + chispa(campo, color, max) + '</div>'; };
+    // semanas (R1.1.5 pide medir la adherencia al menos una vez por semana)
+    var sem = {}; Object.keys(resumenes).sort().forEach(function (d) { var s = semanaDe(d), o = sem[s] || (sem[s] = { n: 0 }); o.n++; ['adh', 'adhDep', 'adhCan', 'occ', 'm2Oc', 'm3Dens'].forEach(function (c) { if (resumenes[d][c] != null) { o[c] = (o[c] || 0) + +resumenes[d][c]; o['n' + c] = (o['n' + c] || 0) + 1; } }); });
+    var semanas = Object.keys(sem).sort().slice(-12).reverse();
+    el.innerHTML = '<div>' +
+      '<div class="caja-b"><h2>1.1 · Adherencia a la curva ABC</h2><p class="nota">% de posiciones con producto donde la clase del producto (ABC vigente' + (abcProd ? ' ' + esc(abcProd.mes) : '') + ') coincide con la categoría de la posición. Meta: ' + P.metaAdh + '%. Se mide todos los días y se revisa por semana.</p>' +
+      '<div class="kpi-g">' +
+      tarjeta('General', k.adhGen, colAdh(k.adhGen), k.ad.tot.ok + ' de ' + k.ad.tot.n + ' posiciones en su zona', 'adh', 100) +
+      tarjeta('Depósito (almacenamiento)', k.adhDep, colAdh(k.adhDep), (k.ad.tipo['Pallets en piso'] ? k.ad.tipo['Pallets en piso'].ok + ' de ' + k.ad.tipo['Pallets en piso'].n : '0') + ' posiciones · ABC por pallets', 'adhDep', 100) +
+      tarjeta('Canchas de picking', k.adhCan, colAdh(k.adhCan), (k.ad.tipo['Canchas de picking'] ? k.ad.tipo['Canchas de picking'].ok + ' de ' + k.ad.tipo['Canchas de picking'].n : '0') + ' frentes · ABC por bultos', 'adhCan', 100) +
+      '</div><p class="nota">Detalle por cancha y zona, y la lista de productos fuera de su zona con el lugar sugerido: pestaña <a href="#abc">ABC</a>.</p></div>' +
+      '<div class="caja-b"><h2>1.2 · Gestión de la capacidad</h2><div class="kpi-g">' +
+      '<div class="kpi-t"><span class="kpi-n">Utilización de la capacidad</span><b style="color:' + ro[1] + '">' + f1(k.occ) + '</b><span class="sub">' + k.r.pal + ' de ' + k.r.cap + ' pallets</span><span class="regla" style="border-color:' + ro[1] + '"><b>' + ro[0] + ':</b> ' + ro[2] + '</span>' + chispa('occ', ro[1], 110) + '</div>' +
+      '<div class="kpi-t"><span class="kpi-n">Utilización de m²</span><b style="color:#1F6FB2">' + f1(k.m2Oc) + '</b><span class="sub">' + fm(k.r.m2Oc) + ' de ' + fm(k.r.m2Alm) + ' m² de posiciones con pallets.<br>Las posiciones ocupan el ' + f1(k.m2Alm) + ' de los ' + fm(k.m2Util) + ' m² útiles' + (k.estimado ? ' (estimado)' : '') + '.</span>' + chispa('m2Oc', '#1F6FB2', 100) + '</div>' +
+      '<div class="kpi-t"><span class="kpi-n">Utilización de m³ (densidad)</span><b style="color:#7A4CC2">' + f1(k.m3Dens) + '</b><span class="sub">' + fm(k.r.m3Oc) + ' m³ con producto sobre ' + fm(k.m3Tot) + ' m³ del depósito (' + fm(k.m2Util) + ' m² × ' + P.hLibre + ' m).<br>Densidad de diseño: ' + f1(k.m3Dis) + ' · se usa el ' + f1(k.m3Oc) + ' de la capacidad cúbica.</span>' + chispa('m3Dens', '#7A4CC2', 40) + '</div>' +
+      '</div><p class="nota">Referencia del Handbook: la densidad cúbica promedio de la industria es 22-27%; con almacenamiento en piso se espera alrededor del 15%. Carta de control de ocupación: &gt;100% sobreocupación · 95-100% moderada · 85-95% OK · 80-85% subocupación moderada · &lt;80% subocupación.</p>' +
+      '<div class="kpi-tabla"><table><thead><tr><th>Área</th><th class="n">Pallets</th><th class="n">Capacidad</th><th class="n">Ocupación</th><th class="n">m² posiciones</th><th class="n">m² usados</th><th class="n">m³ capacidad</th><th class="n">m³ usados</th></tr></thead><tbody>' +
+      [['piso', 'Pallets en piso / alero'], ['rack', 'Racks'], ['cancha', 'Canchas de picking']].filter(function (x) { return k.r.porTipo[x[0]]; }).map(function (x) {
+        var t = k.r.porTipo[x[0]]; return '<tr><td>' + x[1] + '</td><td class="n">' + t.pal + '</td><td class="n">' + t.cap + '</td><td class="n">' + f1(pct(t.pal, t.cap)) + '</td><td class="n">' + fm(t.m2) + '</td><td class="n">' + fm(t.m2Oc) + '</td><td class="n">' + fm(t.m3) + '</td><td class="n">' + fm(t.m3Oc) + '</td></tr>';
+      }).join('') + '</tbody></table></div></div>' +
+      '<div class="caja-b"><h2>Datos del depósito para m² y m³</h2><p class="nota">' + (k.estimado ? '<b style="color:#B7791F">Falta la superficie cubierta real:</b> mientras tanto se usa el rectángulo que contiene todos los bloques (' + fm(k.m2Tot) + ' m²). ' : '') + 'Se guardan con el layout (valen para todos).</p>' +
+      '<div class="rec-form">' +
+      '<label class="campo">Superficie cubierta del depósito (m²)<input class="inp" id="k-m2Total" type="number" min="0" step="any" value="' + (+P.m2Total || '') + '" placeholder="' + fm(areaBloques()) + ' (estimado)"></label>' +
+      '<label class="campo">m² que no son de almacenamiento (oficinas, baños, cargadores)<input class="inp" id="k-m2NoAlm" type="number" min="0" step="any" value="' + (+P.m2NoAlm || 0) + '"></label>' +
+      '<label class="campo">Altura libre de techo (m)<input class="inp" id="k-hLibre" type="number" min="1" step="0.1" value="' + P.hLibre + '"></label>' +
+      '<label class="campo">Altura de un pallet armado (m)<input class="inp" id="k-hPallet" type="number" min="0.5" step="0.05" value="' + P.hPallet + '"></label>' +
+      '<label class="campo">Meta de adherencia ABC (%)<input class="inp" id="k-metaAdh" type="number" min="50" max="100" value="' + P.metaAdh + '"></label></div>' +
+      (puede('layout') ? '' : '<p class="nota">Solo el supervisor puede cambiar estos datos.</p>') + '</div>' +
+      '<div class="caja-b"><h2>Reposición de canchas (4.2)</h2><div id="k-ped"><p class="nota">Buscando los pedidos de hoy…</p></div></div>' +
+      '<div class="caja-b"><h2>Por semana</h2><div class="tabla-caja"><table><thead><tr><th>Semana del</th><th class="n">Días</th><th class="n">Adh. general</th><th class="n">Adh. depósito</th><th class="n">Adh. canchas</th><th class="n">Ocupación</th><th class="n">m²</th><th class="n">m³</th></tr></thead><tbody>' +
+      (semanas.length ? semanas.map(function (s) { var o = sem[s], av = function (c) { return o['n' + c] ? f1(Math.round(o[c] / o['n' + c] * 10) / 10) : '–'; }; return '<tr><td>' + fdia(s) + '</td><td class="n">' + o.n + '</td><td class="n">' + av('adh') + '</td><td class="n">' + av('adhDep') + '</td><td class="n">' + av('adhCan') + '</td><td class="n">' + av('occ') + '</td><td class="n">' + av('m2Oc') + '</td><td class="n">' + av('m3Dens') + '</td></tr>'; }).join('') : '<tr><td colspan="8" class="sub">Sin datos todavía.</td></tr>') +
+      '</tbody></table></div><div class="fila-btn"><button type="button" class="btn sec chico" id="k-csv">Descargar histórico (CSV)</button></div></div></div>';
+    ['m2Total', 'm2NoAlm', 'hLibre', 'hPallet', 'metaAdh'].forEach(function (c) {
+      var inp = document.getElementById('k-' + c); if (!puede('layout')) { inp.disabled = true; return; }
+      inp.onchange = function () { layout.kpi = Object.assign({}, layout.kpi || {}); layout.kpi[c] = inp.value === '' ? 0 : num(inp.value, KPI_DEF[c]); guardarLayout(); guardarDia(); setTimeout(vistaIndicadores, 0); };
+    });
+    document.getElementById('k-csv').onclick = function () {
+      var cs = ['adh', 'adhDep', 'adhCan', 'occ', 'm2Oc', 'm3Dens', 'pal', 'cap'], filas = [['Día', 'Adherencia general %', 'Adherencia depósito %', 'Adherencia canchas %', 'Ocupación %', 'm² usados %', 'Densidad m³ %', 'Pallets', 'Capacidad']];
+      Object.keys(resumenes).sort().forEach(function (d) { filas.push([d].concat(cs.map(function (c) { var v = resumenes[d][c]; return v == null ? '' : String(v).replace('.', ','); }))); });
+      var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + filas.map(function (f) { return f.join(';'); }).join('\n')], { type: 'text/csv;charset=utf-8' }));
+      a.download = 'lotowarehouse-indicadores-' + hoy() + '.csv'; document.body.appendChild(a); a.click(); a.remove();
+    };
+    pintarPedidos();
+  }
+  function pintarPedidos() {
+    var caja = document.getElementById('k-ped'); if (!caja) return;
+    var mostrar = function (v) {
+      var l = Object.keys(v || {}).map(function (id) { return v[id]; }), hechos = l.filter(function (p) { return p.est === 'hecho'; });
+      var prom = hechos.length ? Math.round(hechos.reduce(function (t, p) { return t + (p.th - p.t); }, 0) / hechos.length / 60000) : null;
+      var porHora = {}; l.forEach(function (p) { var h = new Date(p.t).getHours(); porHora[h] = (porHora[h] || 0) + 1; });
+      caja.innerHTML = '<div class="cifras"><div class="cifra"><b>' + l.length + '</b><span>pedidos de reposición hoy</span></div><div class="cifra"><b>' + hechos.length + '</b><span>cumplidos</span></div>' +
+        '<div class="cifra"><b>' + l.filter(function (p) { return p.est === 'pend' || p.est === 'curso'; }).length + '</b><span>pendientes</span></div><div class="cifra"><b>' + (prom == null ? '–' : prom + ' min') + '</b><span>tiempo medio de atención</span></div></div>' +
+        '<p class="nota">Cada pedido lo hace el pickero desde el celular y lo cumple el autoelevador escaneando el pallet. Sirve como PI de reabastecimiento durante el picking (R4.2.3). Por hora: ' + (Object.keys(porHora).length ? Object.keys(porHora).sort(function (a, b) { return a - b; }).map(function (h) { return h + ' h: ' + porHora[h]; }).join(' · ') : 'sin pedidos') + '.</p>';
+    };
+    if (!fb || !fb.sesion()) { mostrar(pedidosHoy); return; }
+    fb.get('deposito/pedidos/' + hoy()).then(function (v) { pedidosHoy = v || {}; mostrar(pedidosHoy); }).catch(function () { mostrar(null); });
+  }
+
   // ---------- pestaña Información: manual de uso y reglas de decisión ----------
   function vistaInfo() {
     var el = document.getElementById('v-info'), cortes = '85% / 95%';
@@ -1246,6 +1360,7 @@
         '<p>Todo se guarda en Firebase por día. Cada día arranca con lo que quedó el día anterior. Arriba a la derecha se ve si los cambios ya se enviaron.</p>') +
       sec('Las pestañas', '<dl class="info-dl">' +
         '<dt>Información</dt><dd>Este manual.</dd>' +
+        '<dt>Indicadores</dt><dd>Los KPI del DPO 1.1 y 1.2: adherencia al ABC (general, depósito y canchas), utilización de la capacidad con su carta de control, utilización de m² y de m³ (densidad), reposiciones de canchas y el resumen por semana.</dd>' +
         '<dt>Mapa</dt><dd>El croquis con todas las posiciones. Arriba hay tres modos: <b>Posiciones</b> (tocás una posición y cargás SKU, pallets, vencimiento y categoría), <b>Editar layout</b> (bloques, filas, posiciones, apilabilidad, de qué lado está la fila 1 y rotar la grilla) y <b>Alinear grillas</b> (encaja el croquis sobre el satélite).<br>' +
         'Los botones de color pintan el mapa: <b>Ocupación</b> (lleno, parcial o vacío), <b>ABC</b> (categoría de cada posición), <b>Adherencia ABC</b> (verde = el producto está en su zona; rojo = hay que acercarlo; ámbar = hay que alejarlo), <b>Plan sugerido</b> (qué debería ir en cada lugar), <b>Frescura</b> (rojo = bloqueado o vencido; ámbar = cerca del bloqueo) y <b>Por SKU</b>.<br>La línea celeste punteada de cada bloque marca la fila 1, la que da a la calle del autoelevador.</dd>' +
         '<dt>Ocupación</dt><dd>Pallets contra capacidad por zona y por SKU.</dd>' +
@@ -1257,9 +1372,17 @@
       sec('El celular, paso a paso', '<ol>' +
         '<li><b>Llega el camión.</b> En la PC (Recepción) o en el celular (Ingreso) se cargan los datos y se imprimen los frentes con QR. <b>Eso todavía no suma stock</b>: la estiba queda en "Pendientes de ubicar".</li>' +
         '<li><b>Se guarda cada pallet.</b> Con "Escanear QR" se escanea el frente, después "Guardar" y se escanea el cartel de la posición (o se toca en el plano). Recién ahí el pallet cuenta en el sistema, con su vencimiento y su lote.</li>' +
-        '<li><b>Mover.</b> Se escanea el frente, después "Mover" y se escanea el destino.</li>' +
-        '<li><b>Abastecer una cancha.</b> Se escanea el cartel del frente de la cancha y se toca "Abastecer este frente".</li>' +
+        '<li><b>Escanear QR es la puerta de entrada.</b> Al escanear un frente de estiba, el celular pregunta qué hacer con ese pallet: guardarlo (con la posición sugerida), moverlo a otra posición (rotar o reubicar), llevarlo a una cancha o cumplir un pedido de reposición de ese SKU. Al escanear el cartel de una posición se puede ingresar, mover, contar o, si es una cancha, pedir reposición.</li>' +
+        '<li><b>Reposición de canchas.</b> El <b>pickero</b> escanea el cartel del frente que se está quedando sin producto y elige el SKU. El pedido le llega al <b>autoelevador</b>: el celular vibra y le dice "te pidieron el 17358, buscalo en tal posición" (la que vence primero). Él toca "Lo llevo", escanea el frente del pallet (si hay uno que vence antes, le avisa por FEFO) y el cartel del frente de la cancha. Recién ahí el stock pasa del depósito a la cancha y el pedido queda cumplido, con su tiempo de atención.</li>' +
+        '<li><b>Otras herramientas</b> (abajo en el inicio): vencimientos (FEFO), inventario rotativo y mover a mano.</li>' +
         '<li>Si un frente no se lee, se puede escribir el código. Los frentes que faltan se reimprimen desde Pendientes de ubicar.</li></ol>') +
+      sec('Indicadores DPO 1.1 y 1.2: qué se mide y cómo', '<p>La idea es medir, con los mismos datos que se cargan día a día, lo que pide el Handbook del pilar Almacén: que el layout respete la curva ABC (1.1) y que la capacidad se use bien (1.2). Cada día queda guardado un valor y en la pestaña Indicadores se ve el resumen semanal que pide la auditoría.</p>' +
+        '<dl class="info-dl"><dt>Adherencia al ABC (R1.1.5): general, depósito y canchas</dt><dd>De las posiciones que tienen producto, el % donde la clase del producto coincide con la categoría (A/B/C) de la posición. En el <b>depósito</b> (pallets en piso, alero y racks) se compara con el ABC por pallets de 6 meses. En las <b>canchas</b> se compara con el ABC por bultos de 3 meses. La <b>general</b> junta las dos. Las posiciones sin categoría no cuentan. Meta configurable (90% por defecto). Las acciones para mejorarla (R1.1.6) salen de la lista "fuera de zona" de la pestaña ABC y del plan sugerido.</dd>' +
+        '<dt>Utilización de la capacidad (R1.2.1)</dt><dd>Pallets en el depósito ÷ capacidad en pallets (posiciones × apilabilidad × pallets de fondo). Se lee con la carta de control del Handbook: más de 100% sobreocupación (pedir bajar el DT de producto con +4 días de venta), 95-100% moderada (+6 días), 85-95% OK, 80-85% subocupación moderada (pedir subir stock A), menos de 80% subocupación (subir stock A y B).</dd>' +
+        '<dt>Utilización de m² (R1.2.3)</dt><dd>Dos números: los m² de posiciones con pallets ÷ los m² de todas las posiciones (cuánto del espacio de almacenamiento se usa hoy) y los m² de posiciones ÷ los m² útiles del depósito (cuánto del edificio se destina a almacenar frente a calles, sendas y oficinas). Los m² de cada posición salen del layout (ancho × largo).</dd>' +
+        '<dt>Utilización de m³ o densidad (R1.2.2)</dt><dd>m³ con producto ÷ m³ del depósito. Los m³ con producto son, en cada posición, su área × la altura de la pila (pallets apilados × altura de un pallet). Los m³ del depósito son los m² útiles × la altura libre de techo. También se muestra la densidad de diseño (si todo estuviera lleno). Referencia del Handbook: 22-27% en la industria y alrededor de 15% con almacenamiento en piso.</dd>' +
+        '<dt>Datos que hay que cargar una vez</dt><dd>Superficie cubierta, m² que no son de almacenamiento, altura libre de techo y altura de un pallet armado (pestaña Indicadores). Hasta que se cargue la superficie real, se estima con el rectángulo que contiene todos los bloques.</dd>' +
+        '<dt>Reposición de canchas (R4.2.3)</dt><dd>Cuenta los pedidos de reposición que hacen los pickeros desde el celular, cuántos se cumplieron, cuánto tardaron y a qué hora se pidieron (reposiciones durante el picking).</dd></dl>') +
       sec('Cómo se decide si un producto es A, B o C', '<p>La clase <b>no se carga a mano</b>: la calcula el Tablero Depósito con las ventas de Chess y la publica todos los días. LoToWarehouse la baja al abrir.</p>' +
         '<ul><li><b>Producto = familia</b> (unidad de negocio + marca + calibre + sabor). Los códigos que son el mismo producto físico suman juntos.</li>' +
         '<li>Se ordenan las familias de mayor a menor. Es <b>A</b> mientras el acumulado de las anteriores no llega al 85%, <b>B</b> hasta el 95% y <b>C</b> el resto (cortes ' + cortes + ').</li>' +
@@ -1480,7 +1603,7 @@
   // ---------- vistas y controles ----------
   var vista = 'mapa';
   function irVista(v) {
-    if (['info', 'mapa', 'ocupacion', 'abc', 'recepcion', 'frescura', 'skus', 'usuarios'].indexOf(v) < 0 || (v === 'usuarios' && !(fb && fb.sesion() && puede('usuarios')))) v = 'mapa';
+    if (['info', 'kpi', 'mapa', 'ocupacion', 'abc', 'recepcion', 'frescura', 'skus', 'usuarios'].indexOf(v) < 0 || (v === 'usuarios' && !(fb && fb.sesion() && puede('usuarios')))) v = 'mapa';
     vista = v;
     document.querySelectorAll('nav.tabs a').forEach(function (a) { a.classList.toggle('act', a.dataset.v === v); });
     document.getElementById('v-mapa').hidden = v !== 'mapa';
@@ -1490,6 +1613,7 @@
     document.getElementById('v-recepcion').hidden = v !== 'recepcion';
     document.getElementById('v-frescura').hidden = v !== 'frescura';
     document.getElementById('v-info').hidden = v !== 'info';
+    document.getElementById('v-kpi').hidden = v !== 'kpi';
     document.getElementById('v-usuarios').hidden = v !== 'usuarios';
     if (v === 'mapa') { mapa.invalidateSize(); panel(); restilar(); }
     if (v === 'ocupacion') vistaOcupacion();
@@ -1498,6 +1622,7 @@
     if (v === 'recepcion') vistaRecepcion();
     if (v === 'frescura') vistaFrescura();
     if (v === 'info') vistaInfo();
+    if (v === 'kpi') vistaIndicadores();
     if (v === 'usuarios') vistaUsuarios();
   }
 
