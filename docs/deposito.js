@@ -198,6 +198,11 @@
   function datoAbc(s) { return abcProd && s ? abcProd.articulos[String(s).trim()] || abcProd.articulos[String(+s)] || null : null; }
   // litro = cerveza retornable de litro en vidrio (va al alero); lata = cualquier lata
   function usoDe(f) { f = String(f || '').toUpperCase(); return /LATA/.test(f) ? 'lata' : /\b(1000|970|975) ?CC VIDRIO\b/.test(f) && !/APERITIVO|NO APLICABLE/.test(f) ? 'litro' : ''; }
+  // canchas "de fondo": la fila 2 está detrás de la 1 y la columna entera es un frente (mismo producto adelante y atrás).
+  // Cancha 1 · derecha y el sector de litro (Línea superior y Cancha 4, la "U"). Se cambia en Editar layout.
+  var FONDO = { 'C1-D': 1, 'L-SUP': 1, 'C4-A': 1, 'C4-B': 1, 'C4-C': 1 };
+  var LITRO_CAN = { 'L-SUP': 1, 'C4-A': 1, 'C4-B': 1, 'C4-C': 1 }; // sector de litro: no recibe productos nuevos que no sean litro
+  function esFondo(b) { return b.fondo != null ? !!+b.fondo : !!FONDO[b.id]; }
   function plan() {
     if (!abcProd) return null;
     var res = {}, canchas = {}, centro = function (b, c) { return U.centro(b, c.f, c.c); };
@@ -222,9 +227,9 @@
     var slots = {};
     Object.keys(layout.bloques).forEach(function (id) {
       var b = layout.bloques[id]; if (b.tipo !== 'cancha') return;
-      var fondo = b.fondo != null ? !!b.fondo : id === 'C1-D';
+      var fondo = esFondo(b);
       var g = canchas[b.grupo] || (canchas[b.grupo] = { slots: [], fams: {}, xmax: -1e9, ys: 0, n: 0, peso: 0 });
-      g.xmax = Math.max(g.xmax, b.x + U.ancho(b));
+      g.xmax = Math.max(g.xmax, b.x + U.ancho(b)); if (b.uso === 'litro' || LITRO_CAN[id]) g.litro = 1;
       var porCol = {};
       celdas(b).forEach(function (c) {
         var m = centro(b, c); g.ys += m.y; g.n++;
@@ -266,11 +271,13 @@
     var usados = function (gn) { return asignadas[gn].reduce(function (t, fk) { var f = canchas[gn].fams[fk]; return t + Math.max(1, f ? Object.keys(f).length : 0); }, 0); };
     var libreReal = function (gn) { return canchas[gn].slots.length - usados(gn); };
     nuevas.forEach(function (fk) {
-      var pa = partes(fk), mejor = null, hayReal = Object.keys(canchas).some(function (gn) { return libreReal(gn) > 0; });
+      var pa = partes(fk), mejor = null, esLitro = usoDe(famInfo[fk].f) === 'litro';
+      var ok = function (gn) { return !canchas[gn].litro || esLitro; };
+      var hayReal = Object.keys(canchas).some(function (gn) { return ok(gn) && libreReal(gn) > 0; });
       Object.keys(canchas).forEach(function (gn) {
-        if (libre(gn) <= 0 || (hayReal && libreReal(gn) <= 0)) return;
+        if (!ok(gn) || libre(gn) <= 0 || (hayReal && libreReal(gn) <= 0)) return;
         var pts = 0; asignadas[gn].forEach(function (o) { var po = partes(o); if (pa.cal && po.cal === pa.cal) pts += 3; if (pa.m && po.m === pa.m) pts += 2; });
-        var v = pts * 1000 + libre(gn);
+        var v = (esLitro && canchas[gn].litro ? 1e6 : 0) + pts * 1000 + libre(gn);
         if (!mejor || v > mejor.v) mejor = { g: gn, v: v };
       });
       if (mejor) { asignadas[mejor.g].push(fk); casa[fk] = { g: mejor.g, n: 0, nuevo: 1 }; } else sinLugar.push(fk);
@@ -736,7 +743,7 @@
         '<label class="campo">Tipo<select id="b-tipo"><option value="cancha"' + (b.tipo === 'cancha' ? ' selected' : '') + '>Cancha (frentes)</option><option value="piso"' + (b.tipo === 'piso' ? ' selected' : '') + '>Pallets en piso</option><option value="rack"' + (b.tipo === 'rack' ? ' selected' : '') + '>Rack</option></select></label></div>' +
         '<div class="grid2"><label class="campo">Filas<input id="b-filas" type="number" min="1" value="' + b.filas + '"></label><label class="campo">Posiciones por fila<input id="b-cols" type="number" min="1" value="' + b.cols + '"></label></div>' +
         '<div class="grid2"><label class="campo">Apilabilidad<input id="b-apil" type="number" min="1" max="6" value="' + b.apil + '"></label><label class="campo">Pallets por frente (fondo)<input id="b-prof" type="number" min="1" value="' + (b.prof || 1) + '"></label></div>' +
-        (b.tipo === 'cancha' ? '<label class="campo">Las filas de esta cancha<select id="b-fondo"><option value="0"' + (!(b.fondo != null ? b.fondo : b.id === 'C1-D') ? ' selected' : '') + '>Cada fila mira a su pasillo (una posición = un frente)</option><option value="1"' + ((b.fondo != null ? b.fondo : b.id === 'C1-D') ? ' selected' : '') + '>La fila 2 está detrás de la 1 (la columna es un frente)</option></select></label>' : '') +
+        (b.tipo === 'cancha' ? '<label class="campo">Las filas de esta cancha<select id="b-fondo"><option value="0"' + (!esFondo(b) ? ' selected' : '') + '>Cada fila mira a su pasillo (una posición = un frente)</option><option value="1"' + (esFondo(b) ? ' selected' : '') + '>La fila 2 está detrás de la 1 (la columna es un frente)</option></select></label>' : '') +
         (b.tipo !== 'cancha' ? '<div class="grid2"><label class="campo">La fila 1 (calle del autoelevador) está<select id="b-giro">' + [[0, 'arriba'], [90, 'a la derecha'], [180, 'abajo'], [270, 'a la izquierda']].map(function (o) { return '<option value="' + o[0] + '"' + ((+b.giro || 0) === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' +
           '<div class="campo">&nbsp;<button type="button" class="btn sec chico" id="b-rotar">Rotar grilla 90°</button></div></div><p class="nota">La línea celeste punteada del mapa marca la fila 1. Al rotar, el bloque no se mueve: se renumeran filas y posiciones, y los pallets de hoy quedan en su mismo lugar físico.</p>' : '') +
         '<div class="grid2"><label class="campo">Ancho posición (m)<input id="b-cw" value="' + b.cw + '"></label><label class="campo">Largo posición (m)<input id="b-ch" value="' + b.ch + '"></label></div>' +
