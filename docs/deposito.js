@@ -332,6 +332,38 @@
   function codPlan(k, sg) { if (!sg) return ''; var hoy = (pos[k] && pos[k].it || []).map(function (i) { return String(i.s); }); return sg.cods.filter(function (c) { return hoy.indexOf(c) >= 0; })[0] || (asigOf[k] && sg.cods.indexOf(String(asigOf[k])) >= 0 ? String(asigOf[k]) : sg.cods[0]); } // el plan que se está pintando (modo de color "Plan sugerido")
   function sugTxt(x) { return x ? x.cods.join(' / ') + (x.f ? ' — ' + x.f : '') + ' (clase ' + x.cl + ')' : 'sin sugerencia'; }
   // deja como "posición oficial" de cada frente de cancha el SKU del plan (deposito/asig): lo usan el celular y la adherencia
+  // Propone la categoría A/B/C de cada frente de cancha: en cada cancha, los frentes más cerca de la reposición (derecha)
+  // son A, en la cantidad que necesitan sus productos A según el plan; después B y el resto C.
+  function proponerCategorias() {
+    if (!abcProd) return aviso('Falta el ABC para proponer las categorías.');
+    var ids = Object.keys(layout.bloques).filter(function (id) { return layout.bloques[id].tipo === 'cancha'; });
+    var antes = {}; ids.forEach(function (id) { antes[id] = copia(layout.bloques[id].abc || {}); layout.bloques[id].abc = {}; });
+    var pl = plan() || {}, nueva = {}, resumen = [];
+    var grupos = {};
+    ids.forEach(function (id) { var b = layout.bloques[id]; celdas(b).forEach(function (c) { var m = U.centro(b, c.f, c.c); (grupos[b.grupo] = grupos[b.grupo] || []).push({ id: id, c: c, x: m.x, cl: pl[c.k] ? pl[c.k].cl || 'C' : '' }); }); });
+    Object.keys(grupos).sort().forEach(function (gn) {
+      var L = grupos[gn], n = { A: 0, B: 0, C: 0 };
+      L.forEach(function (x) { if (x.cl === 'A' || x.cl === 'B') n[x.cl]++; });
+      L.sort(function (p, q) { return q.x - p.x || p.c.f - q.c.f; });
+      var cuenta = { A: 0, B: 0, C: 0 };
+      L.forEach(function (x, i) { var cat = i < n.A ? 'A' : i < n.A + n.B ? 'B' : 'C'; (nueva[x.id] = nueva[x.id] || {})[x.c.f + '-' + x.c.c] = cat; cuenta[cat]++; });
+      resumen.push(gn + ': ' + cuenta.A + ' A · ' + cuenta.B + ' B · ' + cuenta.C + ' C');
+    });
+    ids.forEach(function (id) { layout.bloques[id].abc = antes[id]; });
+    if (!confirm('Categorías propuestas para los frentes de las canchas (A = los más cerca de la reposición, en la cantidad que necesitan los productos A):\n\n' + resumen.join('\n') + '\n\nSe reemplazan las categorías actuales de las canchas. Podés volver atrás con "Volver a las categorías anteriores". ¿Aplicar?')) return;
+    guardar('ldDepCatAntes', antes);
+    ids.forEach(function (id) { layout.bloques[id].abc = nueva[id] || {}; });
+    guardarLayout(); if (typeof dibujar === 'function' && mapa) dibujar();
+    aviso('Listo: categorías de las canchas actualizadas. Revisalas en el Mapa (botón ABC) y corregí a mano lo que no te cierre.');
+    if (vista === 'abc') vistaAbc();
+  }
+  function volverCategorias() {
+    var antes = leer('ldDepCatAntes', null); if (!antes) return aviso('No hay categorías anteriores guardadas en este navegador.');
+    if (!confirm('¿Volver a las categorías de las canchas que había antes de la propuesta?')) return;
+    Object.keys(antes).forEach(function (id) { if (layout.bloques[id]) layout.bloques[id].abc = antes[id]; });
+    guardarLayout(); if (mapa) dibujar(); guardar('ldDepCatAntes', null);
+    aviso('Volvieron las categorías anteriores.'); if (vista === 'abc') vistaAbc();
+  }
   function fijarCanchas() {
     var pl = plan(); if (!pl) return aviso('Falta el ABC para armar el plan.');
     var asig = {}, n = 0;
@@ -895,7 +927,7 @@
       '<div class="caja-b"><h2>Adherencia por día</h2><div class="fig" id="hist-adh"></div><p class="nota">Para el seguimiento semanal (R1.1.5): se guarda cada día que se cargan o cambian posiciones.</p></div>' +
       '<div class="caja-b"><h2>Por cancha / zona</h2><div class="tabla-caja"><table>' + cab + '<tbody>' +
       Object.keys(r.grupos).sort().map(function (g) { return fila(g, r.grupos[g]); }).join('') + fila('Total', t).replace('<tr>', '<tr style="font-weight:700">') + '</tbody></table></div></div>' +
-      '<div class="caja-b"><div class="herr"><h2 style="margin:0;flex:1">Productos fuera de su zona</h2><button type="button" class="btn sec chico" id="a-plan">Plan sugerido (CSV)</button>' + (puede('layout') ? '<button type="button" class="btn prim chico" id="a-fijar">Fijar posiciones de las canchas</button>' : '') + '<button type="button" class="btn sec chico" id="a-csv">Descargar (CSV para Excel)</button></div>' +
+      '<div class="caja-b"><div class="herr"><h2 style="margin:0;flex:1">Productos fuera de su zona</h2><button type="button" class="btn sec chico" id="a-plan">Plan sugerido (CSV)</button>' + (puede('layout') ? '<button type="button" class="btn sec chico" id="a-cat">Proponer categorías de las canchas</button>' + (leer('ldDepCatAntes', null) ? '<button type="button" class="btn sec chico" id="a-cat-x">Volver a las categorías anteriores</button>' : '') + '<button type="button" class="btn prim chico" id="a-fijar">Fijar posiciones de las canchas</button>' : '') + '<button type="button" class="btn sec chico" id="a-csv">Descargar (CSV para Excel)</button></div>' +
       (function () { var pl = plan(), i = planInfo; if (!pl || !i) return ''; return '<div class="cifras"><div class="cifra"><b>' + i.activos + '</b><span>productos activos (venta de picking o stock)</span></div><div class="cifra"><b>' + i.conFrente + '</b><span>con frente en las canchas según el plan</span></div><div class="cifra"><b>' + i.nuevos + '</b><span>hoy sin frente, el plan les da uno</span></div><div class="cifra"><b>' + i.frentes + '</b><span>frentes de picking en total</span></div></div>' +
         (i.sinLugar.length ? '<p class="nota" style="color:#FFB35C"><b>No entran ' + i.sinLugar.length + ' productos</b> (faltan frentes): ' + esc(i.sinLugar.slice(0, 12).join(' / ')) + (i.sinLugar.length > 12 ? '…' : '') + '</p>' : '<p class="nota">Todos los productos activos tienen su frente. Los frentes que sobran se suman a los productos A (hasta 4 por producto).</p>'); })() +
       '<p class="nota">Clase del producto: en canchas, la de picking (bultos, ' + esc((abcProd.periodos && abcProd.periodos.picking || []).length || 3) + ' meses); en pallets en piso, la de estibas (pallets, ' + esc((abcProd.periodos && abcProd.periodos.estibas || []).length || 6) + ' meses). Un código sin movimiento cuenta como C. Tocá la ubicación para verla en el mapa.</p>' +
@@ -910,6 +942,8 @@
     document.getElementById('a-csv').onclick = function () { descargarCsvAbc(r); };
     document.getElementById('a-plan').onclick = descargarPlan;
     var af = document.getElementById('a-fijar'); if (af) af.onclick = fijarCanchas;
+    var ac = document.getElementById('a-cat'); if (ac) ac.onclick = proponerCategorias;
+    var acx = document.getElementById('a-cat-x'); if (acx) acx.onclick = volverCategorias;
     grafAdh();
   }
   function grafAdh() {
