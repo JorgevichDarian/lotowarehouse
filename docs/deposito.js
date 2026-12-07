@@ -320,6 +320,7 @@
     //    fila por fila, de derecha a izquierda; cada producto toma sus frentes seguidos (quedan juntos)
     var cuantosHoy = {}; slots.forEach(function (sl) { Object.keys(sl.hoy).forEach(function (fk) { cuantosHoy[fk] = (cuantosHoy[fk] || 0) + 1; }); });
     var sinLugar = [], nuevos = 0, q = {};
+    var vecinos = function (sl) { return (porSec[sl.sec] || []).filter(function (o) { return o.bl === sl.bl && o.f === sl.f && Math.abs(o.c - sl.c) === 1; }); };
     var sinSector = Object.keys(activos).filter(function (fk) { return !porSec[secFam[fk]]; });
     // a) productos de cada sector; los que no entran pasan al sector con lugar más cercano (ej. Cancha 3 izq. → Cancha 3 der.)
     var famsSec = {}, sobrantes = [];
@@ -352,21 +353,27 @@
           if (!m) break; q[m]++; sobra--;
         }
       });
-      // mejores frentes: 1) la categoría original de la planilla (A/B/C que marcaron en el depósito), 2) la fila donde hoy
-      // están los productos que más se pickean, 3) de derecha a izquierda. Así los más vendidos quedan donde ya se pickea mejor.
-      var catO = function (sl) { var sb = SEM.bloques && SEM.bloques[sl.bl], m = 3; sl.cel.forEach(function (c) { var v = sb && sb.abc ? sb.abc[c.f + '-' + c.c] : ''; if (v in orden && orden[v] < m) m = orden[v]; }); return m; };
-      var wHoy = function (sl) { var m = 0; Object.keys(sl.hoy).forEach(function (fk) { m = Math.max(m, famInfo[fk].w || 0); }); return m; };
-      var gw = {}; S.forEach(function (sl) { var k = sl.bl + '|' + sl.f, t = gw[k] || (gw[k] = { s: 0, n: 0 }); t.s += wHoy(sl); t.n++; sl.co = catO(sl); });
-      var pg = function (sl) { var t = gw[sl.bl + '|' + sl.f]; return t.s / t.n; };
-      var ord = S.slice().sort(function (p, r) { return p.co - r.co || pg(r) - pg(p) || (p.bl < r.bl ? -1 : p.bl > r.bl ? 1 : 0) || p.f - r.f || r.x - p.x; });
+      // mejores frentes: los más cerca del lado este (por donde entra la reposición). Cada producto, en orden de ABC,
+      // toma el frente libre más al este y sigue con los de al lado en la misma fila, así queda junto.
+      var ord = S.slice().sort(function (p, r) { return r.x - p.x; });
       // los prestados (de otro sector que no tenía lugar) van al frente de este sector más cercano a su sector
       fams.filter(function (fk) { return fuera[fk]; }).forEach(function (fk) {
         var o = centroSec[secFam[fk]], dd = function (a) { return Math.abs(a.x - o.x) + Math.abs(centro(layout.bloques[a.bl], a.cel[0]).y - o.y); };
         var sl = ord.filter(function (x) { return !x.fam; }).sort(function (a, b) { return dd(a) - dd(b); })[0];
         if (sl) sl.fam = fk; if (!cuantosHoy[fk]) nuevos++;
       });
-      var libresOrd = ord.filter(function (x) { return !x.fam; }), i = 0;
-      fams.filter(function (fk) { return !fuera[fk]; }).forEach(function (fk) { for (var n = 0; n < q[fk] && i < libresOrd.length; n++, i++) libresOrd[i].fam = fk; if (!cuantosHoy[fk]) nuevos++; });
+      fams.filter(function (fk) { return !fuera[fk]; }).forEach(function (fk) {
+        var mios = [];
+        for (var n = 0; n < q[fk]; n++) {
+          var sig = null;
+          // primero un vecino libre (misma fila, columna de al lado) de los frentes que ya tomó; el más al este
+          mios.forEach(function (m) { vecinos(m).forEach(function (v) { if (!v.fam && (!sig || v.x > sig.x)) sig = v; }); });
+          if (!sig) sig = ord.filter(function (x) { return !x.fam; })[0];
+          if (!sig) break;
+          sig.fam = fk; mios.push(sig);
+        }
+        if (!cuantosHoy[fk]) nuevos++;
+      });
     });
     slots.forEach(function (sl) {
       if (!sl.fam) return; var u = famInfo[sl.fam];
