@@ -163,3 +163,6 @@ button,input,select{font:inherit;color:inherit}
 .pend{border-top:1px solid var(--linea);padding:10px 0}.pend:first-child{border-top:0;padding-top:0}
 .acciones{display:flex;flex-direction:column;gap:8px}.acciones .btn{text-align:left;display:flex;flex-direction:column;align-items:flex-start}.acciones .btn small{font-weight:400;font-size:12px;opacity:.85;margin-top:2px}
 .badge{display:inline-block;min-width:22px;padding:1px 7px;border-radius:11px;background:#C0392B;color:#fff;font:700 14px/20px var(--cond, sans-serif);font-style:normal;text-align:center;vertical-align:middle;margin-left:4px}.badge[hidden]{display:none}
+
+.paso-t{margin-top:4px;font-size:14px;line-height:1.35}
+ol.tareas{margin:8px 0;padding-left:20px}ol.tareas li{margin:6px 0;display:flex;flex-direction:column;gap:4px;font-size:14px}ol.tareas li .fila{gap:6px}
