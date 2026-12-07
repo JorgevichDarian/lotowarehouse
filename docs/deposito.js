@@ -223,7 +223,7 @@
     var t = String(f || '').toUpperCase().split(' · '), marca = t[0] || '', cal = t[1] || '';
     if (/MARKETPLACE|MKTP/.test(marca) || /^PACK \d/.test(cal) || /\bGR\b|\bKG\b/.test(cal)) return 'mkt';
     if (/BARRIL|KEG/.test(cal)) return 'cajas';
-    if (GASEOSA.test(marca)) return volCc(cal) >= 1500 ? 'fam' : 'ss';
+    if (GASEOSA.test(marca)) return /LATA/.test(cal) ? 'latas' : volCc(cal) >= 1500 ? 'fam' : 'ss';
     if (CERVEZA.test(marca)) {
       if (/LATA/.test(cal) || /^(473|354|355|269|710) CC$/.test(cal) && !/VIDRIO|BOT/.test(cal)) return 'latas';
       var v = volCc(cal); if (v >= 700 || /730|710/.test(cal)) return 'litro';
@@ -240,7 +240,7 @@
     var beb = /^(PEPSI|7 ?UP|SEVEN|MIRINDA|PDT|PASO|H2OH|GATORADE|GLACIAR|ECO|NESTLE|NPV|RED BULL|RB |ROCKSTAR)/.test(d);
     var cer = /^(QUILMES|ANDES|BRAHMA|STELLA|CORONA|PATAGONIA|PATAGO|BUD|MICHELOB|STOUT)/.test(d);
     var vol = 0, m = d.match(/(\d+(?:[.,]\d+)?)\s*L\b/); if (m) vol = parseFloat(m[1].replace(',', '.')) * 1000; else { m = d.match(/(\d{3,4})\s*(?:CC|#|$)/) || d.match(/(?:PET|LAT|CAN|RET|OW|VD)\D*(\d{3,4})/); if (m) vol = +m[1]; }
-    if (beb) return vol >= 1500 ? 'fam' : 'ss';
+    if (beb) return /\bLAT|\bCAN\b/.test(d) ? 'latas' : vol >= 1500 ? 'fam' : 'ss';
     if (cer) { if (/\bLAT|\bCAN\b/.test(d)) return 'latas'; if (/RET|1000|970|975|710|730/.test(d)) return 'litro'; return 'cajas'; }
     if (/SIDRA|JAGER/.test(d)) return 'cajas';
     return 'mkt';
@@ -301,14 +301,32 @@
     var cuantosHoy = {}; slots.forEach(function (sl) { Object.keys(sl.hoy).forEach(function (fk) { cuantosHoy[fk] = (cuantosHoy[fk] || 0) + 1; }); });
     var sinLugar = [], nuevos = 0, q = {};
     var sinSector = Object.keys(activos).filter(function (fk) { return !porSec[secFam[fk]]; });
+    // a) productos de cada sector; los que no entran pasan al sector con lugar más cercano (ej. Cancha 3 izq. → Cancha 3 der.)
+    var famsSec = {}, sobrantes = [];
+    var centroSec = {}; Object.keys(porSec).forEach(function (sec) { var x = 0, y = 0, n = 0; porSec[sec].forEach(function (sl) { sl.cel.forEach(function (c) { var m = centro(layout.bloques[sl.bl], c); x += m.x; y += m.y; n++; }); }); centroSec[sec] = { x: x / n, y: y / n }; });
     Object.keys(porSec).forEach(function (sec) {
-      var S = porSec[sec], fams = Object.keys(activos).filter(function (fk) { return secFam[fk] === sec; })
+      var L = Object.keys(activos).filter(function (fk) { return secFam[fk] === sec; })
         .sort(function (p, r) { return famInfo[p].r - famInfo[r].r || (famInfo[r].w || 0) - (famInfo[p].w || 0) || (cuantosHoy[r] || 0) - (cuantosHoy[p] || 0); });
-      if (fams.length > S.length) { fams.slice(S.length).forEach(function (fk) { sinLugar.push(fk); }); fams = fams.slice(0, S.length); }
+      if (L.length > porSec[sec].length) { L.slice(porSec[sec].length).forEach(function (fk) { sobrantes.push(fk); }); L = L.slice(0, porSec[sec].length); }
+      famsSec[sec] = L;
+    });
+    var fuera = {};
+    sobrantes.forEach(function (fk) {
+      var o = centroSec[secFam[fk]], mejor = null;
+      Object.keys(porSec).forEach(function (sec) {
+        if (sec === secFam[fk] || famsSec[sec].length >= porSec[sec].length) return;
+        // el sector más cercano: el que tiene un frente más cerca del sector original
+        var d = Math.min.apply(null, porSec[sec].map(function (sl) { return Math.abs(sl.x - o.x) + Math.abs(centro(layout.bloques[sl.bl], sl.cel[0]).y - o.y); }));
+        if (!mejor || d < mejor.d) mejor = { sec: sec, d: d };
+      });
+      if (mejor) { famsSec[mejor.sec].push(fk); fuera[fk] = mejor.sec; } else sinLugar.push(fk);
+    });
+    Object.keys(porSec).forEach(function (sec) {
+      var S = porSec[sec], fams = famsSec[sec];
       fams.forEach(function (fk) { q[fk] = 1; });
       var sobra = S.length - fams.length, tope = Math.max(2, Math.ceil(S.length / 4));
       [['A'], ['A', 'B', 'C']].forEach(function (cls) {
-        var cand = fams.filter(function (fk) { return cls.indexOf(famInfo[fk].cl || 'C') >= 0 && famInfo[fk].w > 0; });
+        var cand = fams.filter(function (fk) { return !fuera[fk] && cls.indexOf(famInfo[fk].cl || 'C') >= 0 && famInfo[fk].w > 0; });
         while (sobra > 0 && cand.length) {
           var m = null; cand.forEach(function (fk) { if (q[fk] < tope && (!m || famInfo[fk].w / (q[fk] + 1) > famInfo[m].w / (q[m] + 1))) m = fk; });
           if (!m) break; q[m]++; sobra--;
@@ -321,12 +339,18 @@
       var gw = {}; S.forEach(function (sl) { var k = sl.bl + '|' + sl.f, t = gw[k] || (gw[k] = { s: 0, n: 0 }); t.s += wHoy(sl); t.n++; sl.co = catO(sl); });
       var pg = function (sl) { var t = gw[sl.bl + '|' + sl.f]; return t.s / t.n; };
       var ord = S.slice().sort(function (p, r) { return p.co - r.co || pg(r) - pg(p) || (p.bl < r.bl ? -1 : p.bl > r.bl ? 1 : 0) || p.f - r.f || r.x - p.x; });
-      var i = 0;
-      fams.forEach(function (fk) { for (var n = 0; n < q[fk] && i < ord.length; n++, i++) ord[i].fam = fk; if (!cuantosHoy[fk]) nuevos++; });
+      // los prestados (de otro sector que no tenía lugar) van al frente de este sector más cercano a su sector
+      fams.filter(function (fk) { return fuera[fk]; }).forEach(function (fk) {
+        var o = centroSec[secFam[fk]], dd = function (a) { return Math.abs(a.x - o.x) + Math.abs(centro(layout.bloques[a.bl], a.cel[0]).y - o.y); };
+        var sl = ord.filter(function (x) { return !x.fam; }).sort(function (a, b) { return dd(a) - dd(b); })[0];
+        if (sl) sl.fam = fk; if (!cuantosHoy[fk]) nuevos++;
+      });
+      var libresOrd = ord.filter(function (x) { return !x.fam; }), i = 0;
+      fams.filter(function (fk) { return !fuera[fk]; }).forEach(function (fk) { for (var n = 0; n < q[fk] && i < libresOrd.length; n++, i++) libresOrd[i].fam = fk; if (!cuantosHoy[fk]) nuevos++; });
     });
     slots.forEach(function (sl) {
       if (!sl.fam) return; var u = famInfo[sl.fam];
-      sl.cel.forEach(function (c) { res[c.k] = { cods: u.cods, f: u.f || ('Código ' + u.cods[0]), cl: u.cl || 'C', tipo: 'cancha', sec: sl.sec, nuevo: cuantosHoy[sl.fam] ? 0 : 1, mueve: sl.hoy[sl.fam] ? 0 : 1, frentes: q[sl.fam] }; });
+      sl.cel.forEach(function (c) { res[c.k] = { cods: u.cods, f: u.f || ('Código ' + u.cods[0]), cl: u.cl || 'C', tipo: 'cancha', sec: sl.sec, prestado: fuera[sl.fam] ? SECTORES[secFam[sl.fam]] : '', nuevo: cuantosHoy[sl.fam] ? 0 : 1, mueve: sl.hoy[sl.fam] ? 0 : 1, frentes: q[sl.fam] }; });
       canchas[sl.g].peso += (u.w || 0) / Math.max(1, q[sl.fam]);
     });
     planInfo = { activos: Object.keys(activos).length, conFrente: Object.keys(activos).length - sinLugar.length - sinSector.length, nuevos: nuevos,
@@ -647,7 +671,7 @@
       if (frs.length) h += '<div class="tarj" style="border-left:4px solid ' + FRES.bloq + '"><h3>Frescura</h3>' + frs.map(function (x) { return '<p><b>' + esc(x.i.s) + '</b> × ' + x.i.p + ' ' + fresChip(x.f) + '<br><span class="sub">' + esc(fresTxt(x.f)) + '</span></p>'; }).join('') +
         '<div class="fila-btn"><button type="button" class="btn prim chico" id="p-fres">Imprimir planilla SKU frescura</button></div></div>';
       if (abcProd && b.tipo === 'cancha') { var sg = (planVista || plan() || {})[sel];
-        h += '<div class="tarj"><h3>Sugerencia para esta posición</h3><p>Hoy: <b>' + esc((p.it || []).map(function (i) { return i.s; }).join(' / ') || 'vacía') + '</b><br>Va: <b>' + esc(sg ? codPlan(sel, sg) + ' · ' + (descSku(codPlan(sel, sg)) || sg.f) : 'sin sugerencia') + '</b>' + (sg ? ' (clase ' + esc(sg.cl) + ')' : '') + '</p>' +
+        h += '<div class="tarj"><h3>Sugerencia para esta posición</h3><p>Hoy: <b>' + esc((p.it || []).map(function (i) { return i.s; }).join(' / ') || 'vacía') + '</b><br>Va: <b>' + esc(sg ? codPlan(sel, sg) + ' · ' + (descSku(codPlan(sel, sg)) || sg.f) : 'sin sugerencia') + '</b>' + (sg ? ' (clase ' + esc(sg.cl) + ')' : '') + (sg && sg.prestado ? '<br><span style="color:#FFB35C">Es de ' + esc(sg.prestado) + ', pero ahí no entra: queda acá, lo más cerca posible.</span>' : '') + '</p>' +
           '<p class="nota">Sector: <b>' + esc(SECTORES[sectorDe(b.id, esFondo(b) ? 0 : +sel.split('|')[1].split('-')[0])] || 'sin sector') + '</b>. ' + (b.tipo === 'cancha' ? 'Dentro del sector se arma por ABC: los que más se pickean, en los frentes más cerca de la reposición y con más frentes. "Hoy" es lo cargado hoy; "Va" es lo que pide el plan (igual que "SKU sugerido" en el CSV).' : 'Lugares por familia según el % de pallets que mueve; los más rápidos, en las posiciones con menos recorrido desde el alero y hacia las canchas.') + '</p></div>'; }
     } else {
       if (cfg.color === 'fres') { var fl = fresLista(); h += '<div class="tarj"><h2>Frescura</h2><p>' + (fl.length ? '<b>' + fl.length + '</b> posiciones con pallets bloqueados o con bloqueo en ≤ ' + (+cfg.fres || 30) + ' días. Tocá una en rojo o ámbar para imprimir su planilla.' : 'No hay pallets con problema de frescura con ese margen.') + '</p>' +
