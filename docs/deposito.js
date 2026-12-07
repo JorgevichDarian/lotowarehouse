@@ -138,7 +138,7 @@
     return fetch(u, { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function (j) {
       var o = j && j.fields && j.fields.json ? JSON.parse(j.fields.json.stringValue) : j;
       if (!o || !o.articulos) return;
-      abcProd = { mes: o.mes, generado: o.generado, cortes: o.cortes, periodos: o.periodos, articulos: o.articulos };
+      abcProd = { mes: o.mes, generado: o.generado, cortes: o.cortes, periodos: o.periodos, tendencia: o.tendencia || null, articulos: o.articulos };
       guardar('ldDepAbcProd', abcProd);
       if (cfg.color === 'adh') { restilar(); dibujarLeyenda(); }
       if (vista === 'abc') vistaAbc();
@@ -819,6 +819,34 @@
     });
     heredado[s] = mejor; return mejor;
   }
+  // ALERTA DE TENDENCIA: compara la clase del ABC cerrado (p, la del layout) con la del mes en curso (t).
+  // No cambia el plan: solo avisa. "Sube" = este mes viene en una clase mejor; "baja" = era A y este mes viene en C o sin venta.
+  function tendencias() {
+    if (!abcProd || !abcProd.tendencia) return null;
+    var ord = { A: 0, B: 1, C: 2 }, fam = {};
+    Object.keys(abcProd.articulos).forEach(function (c) {
+      var a = abcProd.articulos[c], k = a.f || c; if (anuladoChess(c) || /^(HELADERA|HEL |GORRA|SILLA|SOMBRILLA|RACK|BANDEJA|TARIMA|PILON|BAJO COOLER|STA |CHAPADUR)/.test(a.f || '')) return;
+      var x = fam[k] || (fam[k] = { f: a.f || c, cods: [], p: a.p || '', t: a.t || '', pw: a.pw || 0, tw: a.tw || 0 }); x.cods.push(c);
+    });
+    var dia = +String(abcProd.tendencia.hasta || '').slice(8, 10) || 0, sube = [], baja = [];
+    Object.keys(fam).forEach(function (k) {
+      var x = fam[k], p = x.p in ord ? ord[x.p] : 3, t = x.t in ord ? ord[x.t] : 3;
+      if (t < p && x.t && x.tw >= 0.05) sube.push(x);
+      else if (x.p === 'A' && t >= 2 && dia >= 7) baja.push(x);
+    });
+    sube.sort(function (a, b) { return (b.tw - b.pw) - (a.tw - a.pw); }); baja.sort(function (a, b) { return b.pw - a.pw; });
+    return { dia: dia, hasta: abcProd.tendencia.hasta, sube: sube, baja: baja };
+  }
+  function cardTendencia() {
+    var T = tendencias();
+    if (!T) return '<div class="caja-b"><h2>Tendencia del mes (alerta)</h2><p class="nota">Todavía no llegó la tendencia: la publica el Tablero Depósito (se actualiza sola cuando entra un administrador o con "Publicar ahora").</p></div>';
+    var fila = function (x, btn) { var c = x.cods[0]; return '<tr><td>' + esc(x.f) + '<div class="sub">' + esc(x.cods.join(' / ')) + '</div></td><td><b>' + esc(x.p || '–') + '</b></td><td><b>' + esc(x.t || 'sin venta') + '</b></td><td class="n">' + (x.pw || 0).toLocaleString('es-AR', { maximumFractionDigits: 2 }) + '%</td><td class="n">' + (x.tw || 0).toLocaleString('es-AR', { maximumFractionDigits: 2 }) + '%</td><td>' + (btn && puede('skus') ? (lanzVigente(c) ? '<span class="sub">ya es lanzamiento</span>' : '<button type="button" class="btn sec chico" data-tl="' + esc(c) + '">Darle prioridad</button>') : '') + '</td></tr>'; };
+    var cab = '<thead><tr><th>Producto</th><th>Clase ABC (cerrado)</th><th>Clase en el mes</th><th class="n">% 3 meses</th><th class="n">% del mes</th><th></th></tr></thead>';
+    return '<div class="caja-b"><h2>Tendencia del mes (alerta, no cambia el layout)</h2>' +
+      '<p class="nota">Lo que va de ' + esc(mesTxt(String(T.hasta).slice(0, 7))) + ' (hasta el ' + esc(fdia(T.hasta)) + ') comparado con el ABC cerrado. El layout sigue con el ABC cerrado; esto avisa antes del cierre. "Darle prioridad" lo marca como lanzamiento por 30 días (va primero en su sector).' + (T.dia < 7 ? ' Con menos de 7 días del mes todavía no se muestran los que bajan.' : '') + '</p>' +
+      '<h3>Vienen subiendo (' + T.sube.length + ')</h3>' + (T.sube.length ? '<div class="tabla-caja"><table>' + cab + '<tbody>' + T.sube.slice(0, 40).map(function (x) { return fila(x, true); }).join('') + '</tbody></table></div>' : '<p class="sub">Ninguno.</p>') +
+      '<h3 style="margin-top:12px">Vienen bajando (' + T.baja.length + ')</h3>' + (T.baja.length ? '<div class="tabla-caja"><table>' + cab + '<tbody>' + T.baja.slice(0, 40).map(function (x) { return fila(x, false); }).join('') + '</tbody></table></div>' : '<p class="sub">Ninguno.</p>') + '</div>';
+  }
   function anuladoChess(s) { if (vigentes && vigentes.cods) return !vigentes.cods[String(+s || s)]; var x = skus[String(s)]; return !!(x && x.a); }
   function descSku(s) {
     if (!s) return '';
@@ -1047,6 +1075,7 @@
       Object.keys(r.tipo).sort().map(function (k) { var o = r.tipo[k]; return '<div class="cifra"><b>' + pTxt(o) + '</b><span>' + esc(k) + '</span></div>'; }).join('') +
       '<div class="cifra"><b>' + t.subir + '</b><span>posiciones para acercar (producto más rápido que su zona)</span></div>' +
       '<div class="cifra"><b>' + t.bajar + '</b><span>posiciones para alejar (producto más lento)</span></div></div>' +
+      cardTendencia() +
       '<div class="caja-b"><h2>Adherencia por día</h2><div class="fig" id="hist-adh"></div><p class="nota">Para el seguimiento semanal (R1.1.5): se guarda cada día que se cargan o cambian posiciones.</p></div>' +
       '<div class="caja-b"><h2>Por cancha / zona</h2><div class="tabla-caja"><table>' + cab + '<tbody>' +
       Object.keys(r.grupos).sort().map(function (g) { return fila(g, r.grupos[g]); }).join('') + fila('Total', t).replace('<tr>', '<tr style="font-weight:700">') + '</tbody></table></div></div>' +
@@ -1065,6 +1094,7 @@
     document.getElementById('a-csv').onclick = function () { descargarCsvAbc(r); };
     document.getElementById('a-plan').onclick = descargarPlan;
     var af = document.getElementById('a-fijar'); if (af) af.onclick = fijarCanchas;
+    el.querySelectorAll('[data-tl]').forEach(function (b) { b.onclick = function () { var h = new Date(DIA + 'T12:00:00'); h.setDate(h.getDate() + 30); guardarLanz(b.dataset.tl, { hasta: h.toISOString().slice(0, 10), t: Date.now(), u: yo && yo.nombre ? yo.nombre : '', por: 'tendencia' }); aviso('Listo: ' + b.dataset.tl + ' va primero en su sector por 30 días.'); vistaAbc(); }; });
     var ac = document.getElementById('a-cat'); if (ac) ac.onclick = proponerCategorias;
     var acx = document.getElementById('a-cat-x'); if (acx) acx.onclick = volverCategorias;
     grafAdh();
@@ -1642,6 +1672,12 @@
           'Esos movimientos aparecen en Recepción, en el celular y en el frente impreso ("Antes de guardar, mover (FEFO)").</li>' +
         '<li><b>Si el SKU no está en el depósito</b>, se usan los lugares del <b>plan sugerido</b> para su familia (los de menos recorrido según su clase de estibas). Si no hay, se usa otra posición vacía de su categoría, agrupando todo alrededor de la primera.</li>' +
         '<li>Si no alcanza el lugar, se avisa cuántos pallets quedan sin posición.</li></ol>') +
+      sec('Cómo se toma el ABC', '<ul><li><b>De dónde sale</b>: lo calcula el Tablero Depósito con las ventas de Chess y lo publica para LoToWarehouse. Por <b>familia</b> (marca + calibre + sabor): los códigos que son el mismo producto suman juntos.</li>' +
+        '<li><b>Picking (canchas)</b>: ABC por <b>bultos</b> de los <b>últimos 3 meses cerrados</b>. <b>Estibas (zonas de piso)</b>: ABC por <b>pallets</b> de los <b>últimos 6 meses cerrados</b>. Cortes: A hasta el 85% acumulado, B hasta el 95%, el resto C.</li>' +
+        '<li><b>Por qué a mes cerrado</b>: el layout necesita estabilidad. Si el ABC cambiara todos los días con el mes en curso, un pedido grande movería un producto de clase y el plan pediría reacomodar canchas todo el tiempo; además la adherencia se mediría contra algo que cambia solo. Por eso <b>el ABC del layout cambia una vez por mes</b>, cuando cierra el mes. Conviene volver a "Proponer categorías" y "Fijar posiciones" a principio de cada mes.</li>' +
+        '<li><b>Alerta de tendencia (en vivo)</b>: con la base de ventas que se actualiza todos los días, el Tablero Depósito calcula también el ABC <b>solo del mes en curso</b>. En la pestaña ABC, "Tendencia del mes" muestra los productos que <b>vienen subiendo</b> (este mes rinden como una clase mejor) y los que <b>vienen bajando</b> (eran A y este mes vienen en C o sin venta). <b>No cambia el layout</b>: es un aviso. Con "Darle prioridad" el producto pasa a lanzamiento por 30 días y va primero en su sector.</li>' +
+        '<li><b>Productos nuevos</b>: sin ventas en los meses del ABC cuentan como C, salvo que (1) se marquen como <b>lanzamiento</b> en la pestaña SKUs (van primero en su sector hasta la fecha elegida) o (2) sean el mismo producto que otro que ya está en el ABC (mismo calibre y descripción): en ese caso <b>heredan</b> su clase y van pegados.</li>' +
+        '<li><b>Anulados</b>: los artículos anulados en Chess no entran a las canchas. La lista de vigentes la sube todas las noches la bajada de Chess.</li></ul>') +
       sec('Cómo se arma el plan sugerido', '<ul><li><b>Canchas por sector</b>: cada fila de cancha es de un sector. <b>Latas y latones</b>: Cancha 1 derecha e izquierda, fila 2 de Cancha 2 izquierda y derecha. <b>Single serve</b> (gaseosas y aguas de menos de 1,5 L): fila 1 de Cancha 2 izquierda y derecha, fila 2 de Cancha 3 izquierda y derecha. <b>Familiares</b> (1,5 L o más): fila 1 de Cancha 3 izquierda y derecha, fila 2 de Cancha 5 y de Cancha 4 C. <b>Cerveza litro</b> (1000/970/975, Corona 710, Patagonia 730): Línea superior, Cancha 4 A y B, fila 1 de Cancha 4 C. <b>Marketplace</b>: Cancha 5 estanterías. <b>Cajas, sidras y barriles</b>: Cancha 5 cabecera y fila 1 de Cancha 5. Dentro de cada sector se arma por ABC: los productos se ordenan por su puesto en el ABC de picking; cada uno tiene al menos un frente y los frentes que sobran se reparten por volumen (primero los A). Los mejores frentes (el bloque más cerca de la reposición, a la derecha) son para los que más se pickean, y los frentes de un mismo producto quedan seguidos. En Cancha 1 derecha, Línea superior y Cancha 4 A y B la columna es un frente (mismo producto adelante y atrás).</li>' +
         '<li><b>Almacenamiento</b>: cada familia recibe una cantidad de lugares según su % de pallets. En orden de ranking, toma las posiciones con menos recorrido de autoelevador: desde el alero de carga y descarga hasta la posición, y de ahí a la punta derecha de cada cancha (pesada por lo que se pickea en ella). Cada familia arranca en su mejor lugar y se completa en el mismo bloque y la misma columna, así queda todo junto. El litro solo va al alero de litro y el pulmón solo recibe latas.</li>' +
         '<li>Es una sugerencia: no mueve nada. Se usa para decidir reacomodos y como respaldo de las posiciones sugeridas.</li></ul>') +
