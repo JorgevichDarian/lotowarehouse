@@ -232,9 +232,10 @@
         if (!sl) { sl = slots[sk] = { g: b.grupo, bl: id, cel: [], cat: '', x: 0, n: 0, f: fondo ? 0 : c.f, c: c.c }; g.slots.push(sl); }
         sl.cel.push(c); sl.x += m.x; sl.n++;
         var ct = abcDe(c.k); if (ct && (!sl.cat || orden[ct] < orden[sl.cat])) sl.cat = ct;
-        // qué producto "es de" este frente: el SKU oficial (fijado), si no el de la planilla de layout y si no lo que hay hoy.
+        // qué producto "es de" este frente HOY: el de la planilla de layout (cómo trabajan las canchas) y, si está vacío ahí,
+        // lo que hay cargado hoy. No se usa el SKU fijado: ese es el resultado del plan y lo volvería circular.
         // Así el plan no cambia cada vez que se mueve un pallet durante el día.
-        var its = asigOf[c.k] ? [{ s: asigOf[c.k] }] : SEM.pos && SEM.pos[c.k] ? (SEM.pos[c.k].it || []).filter(function (i) { return i.s; }) : [];
+        var its = SEM.pos && SEM.pos[c.k] ? (SEM.pos[c.k].it || []).filter(function (i) { return i.s; }) : [];
         if (!its.length) its = (pos[c.k] && pos[c.k].it || []).filter(function (i) { return i.s; });
         its.forEach(function (i) { var fk = famDe(i.s), u = infoDe(fk, i.s); if (u.cods.indexOf(String(i.s)) < 0) u.cods.push(String(i.s)); (g.fams[fk] = g.fams[fk] || {})[sk] = 1; });
       });
