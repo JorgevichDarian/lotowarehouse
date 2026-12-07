@@ -293,50 +293,32 @@
     Object.keys(pos).forEach(function (k) { var b = layout.bloques[k.split('|')[0]]; if (!b || b.tipo === 'cancha') return; (pos[k].it || []).forEach(function (i) { if (i.s && +i.p > 0) { var fk = famDe(i.s); infoDe(fk, i.s); activos[fk] = 1; } }); });
     slots.forEach(function (sl) { Object.keys(sl.hoy).forEach(function (fk) { activos[fk] = 1; }); });
     var secFam = {}; Object.keys(activos).forEach(function (fk) { secFam[fk] = famInfo[fk].f ? sectorProd(famInfo[fk].f) : sectorDesc(descSku(famInfo[fk].cods[0])); });
-    // 1) cada frente se queda con el producto que tiene hoy, si ese producto es de ese sector (el de más peso si hay dos)
-    var q = {}, frentesDe = {};
-    slots.forEach(function (sl) {
-      var mejor = null; Object.keys(sl.hoy).forEach(function (fk) { if (secFam[fk] !== sl.sec) return; var v = sl.hoy[fk] * 1000 + (famInfo[fk].w || 0); if (!mejor || v > mejor.v) mejor = { fk: fk, v: v }; });
-      if (mejor) { sl.fam = mejor.fk; q[mejor.fk] = (q[mejor.fk] || 0) + 1; (frentesDe[mejor.fk] = frentesDe[mejor.fk] || []).push(sl); }
-    });
-    // 2) los que no tienen frente en su sector (otro sector o sin frente): cuántos frentes necesitan
+    // ARMADO POR ABC DENTRO DE CADA SECTOR:
+    // 1) productos del sector ordenados por su puesto en el ABC de picking (el más vendido primero)
+    // 2) frentes: 1 por producto y los que sobran se reparten por volumen de picking (primero los A; tope media cancha)
+    // 3) los frentes del sector se ordenan del mejor al peor: el bloque más cerca de la reposición (derecha) primero,
+    //    fila por fila, de derecha a izquierda; cada producto toma sus frentes seguidos (quedan juntos)
     var cuantosHoy = {}; slots.forEach(function (sl) { Object.keys(sl.hoy).forEach(function (fk) { cuantosHoy[fk] = (cuantosHoy[fk] || 0) + 1; }); });
-    var pendientes = Object.keys(activos).filter(function (fk) { return !q[fk] && porSec[secFam[fk]]; }).sort(function (p, r) { return famInfo[p].r - famInfo[r].r; });
+    var sinLugar = [], nuevos = 0, q = {};
     var sinSector = Object.keys(activos).filter(function (fk) { return !porSec[secFam[fk]]; });
-    var vecinos = function (sl) { return (porSec[sl.sec] || []).filter(function (o) { return o.bl === sl.bl && o.f === sl.f && Math.abs(o.c - sl.c) === 1; }); };
-    var sinLugar = [], nuevos = 0;
-    var liberar = function (sec, excepto) {
-      // le saca un frente al producto del sector con más frentes para lo que vende (si tiene más de 1): el de la punta de su grupo
-      var cand = null;
-      Object.keys(frentesDe).forEach(function (fk) { if (fk === excepto || secFam[fk] !== sec || frentesDe[fk].length < 2) return; var v = frentesDe[fk].length / Math.max(0.001, famInfo[fk].w || 0); if (!cand || v > cand.v) cand = { fk: fk, v: v }; });
-      if (!cand) return null;
-      var L = frentesDe[cand.fk], sl = L.slice().sort(function (a, b) { return vecinos(a).filter(function (o) { return o.fam === cand.fk; }).length - vecinos(b).filter(function (o) { return o.fam === cand.fk; }).length || a.x - b.x; })[0];
-      L.splice(L.indexOf(sl), 1); q[cand.fk]--; sl.fam = null; return sl;
-    };
-    pendientes.forEach(function (fk) {
-      var sec = secFam[fk], quiere = Math.max(1, Math.min(cuantosHoy[fk] || 1, 4)), m = marcaDe(fk), cal = calDe(fk), cl = famInfo[fk].cl || 'C';
-      for (var n = 0; n < quiere; n++) {
-        var libres = porSec[sec].filter(function (sl) { return !sl.fam; });
-        if (!libres.length) { if (n > 0) break; var lib = liberar(sec, fk); if (!lib) { sinLugar.push(fk); return; } libres = [lib]; }
-        var punt = function (sl) {
-          var p = 0; vecinos(sl).forEach(function (o) { if (o.fam === fk) p += 100; else if (o.fam && marcaDe(o.fam) === m) p += 10; else if (o.fam && calDe(o.fam) === cal) p += 5; });
-          if (sl.cat === cl) p += 3; return p + sl.x / 1000;
-        };
-        var sl = libres.sort(function (a, b) { return punt(b) - punt(a); })[0];
-        sl.fam = fk; q[fk] = (q[fk] || 0) + 1; (frentesDe[fk] = frentesDe[fk] || []).push(sl);
-      }
-      if (!cuantosHoy[fk]) nuevos++;
-    });
-    // 3) frentes que quedan libres: se los lleva el vecino que más vende (así no quedan huecos y el producto queda junto)
-    for (var vuelta = 0; vuelta < 40; vuelta++) {
-      var cambio = false;
-      slots.forEach(function (sl) {
-        if (sl.fam) return;
-        var v = vecinos(sl).filter(function (o) { return o.fam; }).sort(function (a, b) { return (famInfo[b.fam].w || 0) / (q[b.fam] + 1) - (famInfo[a.fam].w || 0) / (q[a.fam] + 1); })[0];
-        if (v) { sl.fam = v.fam; q[v.fam]++; frentesDe[v.fam].push(sl); cambio = true; }
+    Object.keys(porSec).forEach(function (sec) {
+      var S = porSec[sec], fams = Object.keys(activos).filter(function (fk) { return secFam[fk] === sec; })
+        .sort(function (p, r) { return famInfo[p].r - famInfo[r].r || (famInfo[r].w || 0) - (famInfo[p].w || 0) || (cuantosHoy[r] || 0) - (cuantosHoy[p] || 0); });
+      if (fams.length > S.length) { fams.slice(S.length).forEach(function (fk) { sinLugar.push(fk); }); fams = fams.slice(0, S.length); }
+      fams.forEach(function (fk) { q[fk] = 1; });
+      var sobra = S.length - fams.length, tope = Math.max(2, Math.floor(S.length / 2));
+      [['A'], ['A', 'B', 'C']].forEach(function (cls) {
+        var cand = fams.filter(function (fk) { return cls.indexOf(famInfo[fk].cl || 'C') >= 0 && famInfo[fk].w > 0; });
+        while (sobra > 0 && cand.length) {
+          var m = null; cand.forEach(function (fk) { if (q[fk] < tope && (!m || famInfo[fk].w / (q[fk] + 1) > famInfo[m].w / (q[m] + 1))) m = fk; });
+          if (!m) break; q[m]++; sobra--;
+        }
       });
-      if (!cambio) break;
-    }
+      var bx = {}; S.forEach(function (sl) { var t = bx[sl.bl] || (bx[sl.bl] = { s: 0, n: 0 }); t.s += sl.x; t.n++; });
+      var ord = S.slice().sort(function (p, r) { return bx[r.bl].s / bx[r.bl].n - bx[p.bl].s / bx[p.bl].n || (p.bl < r.bl ? -1 : p.bl > r.bl ? 1 : 0) || p.f - r.f || r.x - p.x; });
+      var i = 0;
+      fams.forEach(function (fk) { for (var n = 0; n < q[fk] && i < ord.length; n++, i++) ord[i].fam = fk; if (!cuantosHoy[fk]) nuevos++; });
+    });
     slots.forEach(function (sl) {
       if (!sl.fam) return; var u = famInfo[sl.fam];
       sl.cel.forEach(function (c) { res[c.k] = { cods: u.cods, f: u.f || ('Código ' + u.cods[0]), cl: u.cl || 'C', tipo: 'cancha', sec: sl.sec, nuevo: cuantosHoy[sl.fam] ? 0 : 1, mueve: sl.hoy[sl.fam] ? 0 : 1, frentes: q[sl.fam] }; });
@@ -661,7 +643,7 @@
         '<div class="fila-btn"><button type="button" class="btn prim chico" id="p-fres">Imprimir planilla SKU frescura</button></div></div>';
       if (abcProd && b.tipo === 'cancha') { var sg = (planVista || plan() || {})[sel];
         h += '<div class="tarj"><h3>Sugerencia para esta posición</h3><p>Hoy: <b>' + esc((p.it || []).map(function (i) { return i.s; }).join(' / ') || 'vacía') + '</b><br>Va: <b>' + esc(sg ? codPlan(sel, sg) + ' · ' + (descSku(codPlan(sel, sg)) || sg.f) : 'sin sugerencia') + '</b>' + (sg ? ' (clase ' + esc(sg.cl) + ')' : '') + '</p>' +
-          '<p class="nota">Sector: <b>' + esc(SECTORES[sectorDe(b.id, esFondo(b) ? 0 : +sel.split('|')[1].split('-')[0])] || 'sin sector') + '</b>. ' + (b.tipo === 'cancha' ? 'Si el producto de hoy es de este sector, se queda. Si no, se va a su sector y acá entra uno que sí corresponde (al lado de su marca). "Hoy" es lo cargado hoy; "Va" es lo que pide el plan (igual que "SKU sugerido" en el CSV).' : 'Lugares por familia según el % de pallets que mueve; los más rápidos, en las posiciones con menos recorrido desde el alero y hacia las canchas.') + '</p></div>'; }
+          '<p class="nota">Sector: <b>' + esc(SECTORES[sectorDe(b.id, esFondo(b) ? 0 : +sel.split('|')[1].split('-')[0])] || 'sin sector') + '</b>. ' + (b.tipo === 'cancha' ? 'Dentro del sector se arma por ABC: los que más se pickean, en los frentes más cerca de la reposición y con más frentes. "Hoy" es lo cargado hoy; "Va" es lo que pide el plan (igual que "SKU sugerido" en el CSV).' : 'Lugares por familia según el % de pallets que mueve; los más rápidos, en las posiciones con menos recorrido desde el alero y hacia las canchas.') + '</p></div>'; }
     } else {
       if (cfg.color === 'fres') { var fl = fresLista(); h += '<div class="tarj"><h2>Frescura</h2><p>' + (fl.length ? '<b>' + fl.length + '</b> posiciones con pallets bloqueados o con bloqueo en ≤ ' + (+cfg.fres || 30) + ' días. Tocá una en rojo o ámbar para imprimir su planilla.' : 'No hay pallets con problema de frescura con ese margen.') + '</p>' +
         '<div class="fila-btn"><button type="button" class="btn prim chico" id="p-fres-todas">Ver la lista y elegir cuáles imprimir</button></div></div>'; }
@@ -1575,7 +1557,7 @@
           'Esos movimientos aparecen en Recepción, en el celular y en el frente impreso ("Antes de guardar, mover (FEFO)").</li>' +
         '<li><b>Si el SKU no está en el depósito</b>, se usan los lugares del <b>plan sugerido</b> para su familia (los de menos recorrido según su clase de estibas). Si no hay, se usa otra posición vacía de su categoría, agrupando todo alrededor de la primera.</li>' +
         '<li>Si no alcanza el lugar, se avisa cuántos pallets quedan sin posición.</li></ol>') +
-      sec('Cómo se arma el plan sugerido', '<ul><li><b>Canchas por sector</b>: cada fila de cancha es de un sector. <b>Latas y latones</b>: Cancha 1 derecha e izquierda, fila 2 de Cancha 2 izquierda y derecha. <b>Single serve</b> (gaseosas y aguas de menos de 1,5 L): fila 1 de Cancha 2 izquierda y derecha, fila 2 de Cancha 3 izquierda y derecha. <b>Familiares</b> (1,5 L o más): fila 1 de Cancha 3 izquierda y derecha, fila 2 de Cancha 5 y de Cancha 4 C. <b>Cerveza litro</b> (1000/970/975, Corona 710, Patagonia 730): Línea superior, Cancha 4 A y B, fila 1 de Cancha 4 C. <b>Marketplace</b>: Cancha 5 estanterías. <b>Cajas, sidras y barriles</b>: Cancha 5 cabecera y fila 1 de Cancha 5. Si el producto de hoy es de ese sector, se queda en su frente; si no, se va a su sector, a un frente libre al lado de su marca o calibre. Los frentes que quedan libres se los lleva el vecino que más vende. En Cancha 1 derecha, Línea superior y Cancha 4 A y B la columna es un frente (mismo producto adelante y atrás).</li>' +
+      sec('Cómo se arma el plan sugerido', '<ul><li><b>Canchas por sector</b>: cada fila de cancha es de un sector. <b>Latas y latones</b>: Cancha 1 derecha e izquierda, fila 2 de Cancha 2 izquierda y derecha. <b>Single serve</b> (gaseosas y aguas de menos de 1,5 L): fila 1 de Cancha 2 izquierda y derecha, fila 2 de Cancha 3 izquierda y derecha. <b>Familiares</b> (1,5 L o más): fila 1 de Cancha 3 izquierda y derecha, fila 2 de Cancha 5 y de Cancha 4 C. <b>Cerveza litro</b> (1000/970/975, Corona 710, Patagonia 730): Línea superior, Cancha 4 A y B, fila 1 de Cancha 4 C. <b>Marketplace</b>: Cancha 5 estanterías. <b>Cajas, sidras y barriles</b>: Cancha 5 cabecera y fila 1 de Cancha 5. Dentro de cada sector se arma por ABC: los productos se ordenan por su puesto en el ABC de picking; cada uno tiene al menos un frente y los frentes que sobran se reparten por volumen (primero los A). Los mejores frentes (el bloque más cerca de la reposición, a la derecha) son para los que más se pickean, y los frentes de un mismo producto quedan seguidos. En Cancha 1 derecha, Línea superior y Cancha 4 A y B la columna es un frente (mismo producto adelante y atrás).</li>' +
         '<li><b>Almacenamiento</b>: cada familia recibe una cantidad de lugares según su % de pallets. En orden de ranking, toma las posiciones con menos recorrido de autoelevador: desde el alero de carga y descarga hasta la posición, y de ahí a la punta derecha de cada cancha (pesada por lo que se pickea en ella). Cada familia arranca en su mejor lugar y se completa en el mismo bloque y la misma columna, así queda todo junto. El litro solo va al alero de litro y el pulmón solo recibe latas.</li>' +
         '<li>Es una sugerencia: no mueve nada. Se usa para decidir reacomodos y como respaldo de las posiciones sugeridas.</li></ul>') +
       sec('Frescura y bloqueo', '<ul><li><b>Bloqueo</b> = vencimiento − días de bloqueo del maestro de estibas. Desde esa fecha el producto no se despacha. Si el SKU no está en el maestro, se usa el vencimiento.</li>' +
