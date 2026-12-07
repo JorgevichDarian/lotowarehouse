@@ -120,6 +120,19 @@
   var URL_ABC = 'https://firestore.googleapis.com/v1/projects/planificador-logistica-total/databases/(default)/documents/deposito_publico/abc_vigente';
   var abcProd = leer('ldDepAbcProd', null); // { mes, generado, articulos: { cod: { p, e, f } } }
   var ADH = { ok: '#2ECC71', subir: '#FF5A5A', bajar: '#F2B33D' };
+  // artículos NO anulados en Chess: los sube todos los días la bajada del depósito (chess_deposito.py) a
+  // deposito_publico/articulos_vigentes. Si todavía no está, se usa la marca "anulado" de la lista de SKUs.
+  var vigentes = leer('ldDepVigentes', null); // { generado, n, cods: { cod: [desc, bultos/pallet] } }
+  function cargarVigentes() {
+    return fetch(URL_ABC.replace('abc_vigente', 'articulos_vigentes'), { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function (j) {
+      if (!j || !j.fields || !j.fields.json) return;
+      var c = JSON.parse(j.fields.json.stringValue); if (!c || Object.keys(c).length < 50) return;
+      vigentes = { generado: j.fields.generado ? j.fields.generado.stringValue : '', n: Object.keys(c).length, cods: c };
+      guardar('ldDepVigentes', vigentes);
+      if (vista === 'abc') vistaAbc();
+      if (cfg.color === 'sug') restilar();
+    }).catch(function () {});
+  }
   function cargarAbcProd() {
     var u = new URLSearchParams(location.search).get('abc') || URL_ABC;
     return fetch(u, { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function (j) {
@@ -771,11 +784,11 @@
     var mc = U.centro(b, +fc[0], +fc[1]); mapa.setView(aLL(mc.x, mc.y), Math.max(mapa.getZoom(), 21));
     panel(); restilar();
   }
-  function anuladoChess(s) { var x = skus[String(s)]; return !!(x && x.a); }
+  function anuladoChess(s) { if (vigentes && vigentes.cods) return !vigentes.cods[String(+s || s)]; var x = skus[String(s)]; return !!(x && x.a); }
   function descSku(s) {
     if (!s) return '';
-    var x = skus[s]; if (!x) return 'No está en la lista de artículos de Chess';
-    return x.d + (x.bp ? ' · ' + x.bp + ' bultos/pallet' : '') + (x.a ? ' · anulado en Chess' : '');
+    var x = skus[s]; if (!x) { var v = vigentes && vigentes.cods && vigentes.cods[String(+s || s)]; return v ? v[0] + (v[1] ? ' · ' + v[1] + ' bultos/pallet' : '') : 'No está en la lista de artículos de Chess'; }
+    return x.d + (x.bp ? ' · ' + x.bp + ' bultos/pallet' : '') + (anuladoChess(s) ? ' · anulado en Chess' : '');
   }
   function datalist() {
     var ks = Object.keys(skus).filter(function (k) { return !skus[k].a; });
@@ -1004,7 +1017,7 @@
       Object.keys(r.grupos).sort().map(function (g) { return fila(g, r.grupos[g]); }).join('') + fila('Total', t).replace('<tr>', '<tr style="font-weight:700">') + '</tbody></table></div></div>' +
       '<div class="caja-b"><div class="herr"><h2 style="margin:0;flex:1">Productos fuera de su zona</h2><button type="button" class="btn sec chico" id="a-plan">Plan sugerido (CSV)</button>' + (puede('layout') ? '<button type="button" class="btn sec chico" id="a-cat">Proponer categorías de las canchas</button>' + (leer('ldDepCatAntes', null) ? '<button type="button" class="btn sec chico" id="a-cat-x">Volver a las categorías anteriores</button>' : '') + '<button type="button" class="btn prim chico" id="a-fijar">Fijar posiciones de las canchas</button>' : '') + '<button type="button" class="btn sec chico" id="a-csv">Descargar (CSV para Excel)</button></div>' +
       (function () { var pl = plan(), i = planInfo; if (!pl || !i) return ''; return '<div class="cifras"><div class="cifra"><b>' + i.activos + '</b><span>productos activos (venta de picking o stock)</span></div><div class="cifra"><b>' + i.conFrente + '</b><span>con frente en las canchas según el plan</span></div><div class="cifra"><b>' + i.nuevos + '</b><span>hoy sin frente, el plan les da uno</span></div><div class="cifra"><b>' + i.frentes + '</b><span>frentes de picking en total</span></div></div>' +
-        (i.anulados ? '<p class="nota">Quedaron afuera ' + i.anulados + ' productos anulados en Chess (todos sus códigos están anulados).</p>' : '') + (i.porSector ? '<p class="nota">Frentes por sector: ' + i.porSector.map(function (x) { return '<b>' + esc(SECTORES[x.sec] || x.sec) + '</b> ' + x.frentes; }).join(' · ') + '</p>' : '') + (i.sinLugar.length ? '<p class="nota" style="color:#FFB35C"><b>No entran ' + i.sinLugar.length + ' productos</b> (faltan frentes): ' + esc(i.sinLugar.slice(0, 12).join(' / ')) + (i.sinLugar.length > 12 ? '…' : '') + '</p>' : '<p class="nota">Todos los productos activos tienen su frente. Dentro de cada sector se ordenan por ABC y los frentes que sobran se reparten por volumen de picking (los A primero). Los que no entran en su sector quedan en el sector con lugar más cercano.</p>'); })() +
+        '<p class="nota">' + (i.anulados ? 'Quedaron afuera ' + i.anulados + ' productos anulados en Chess. ' : '') + (vigentes ? 'Anulados según Chess, actualizado ' + esc(String(vigentes.generado).replace('T', ' ').slice(0, 16)) + ' (' + vigentes.n + ' artículos vigentes).' : 'Anulados según la lista de SKUs cargada (todavía no llegó la lista diaria de Chess).') + '</p>' + (i.porSector ? '<p class="nota">Frentes por sector: ' + i.porSector.map(function (x) { return '<b>' + esc(SECTORES[x.sec] || x.sec) + '</b> ' + x.frentes; }).join(' · ') + '</p>' : '') + (i.sinLugar.length ? '<p class="nota" style="color:#FFB35C"><b>No entran ' + i.sinLugar.length + ' productos</b> (faltan frentes): ' + esc(i.sinLugar.slice(0, 12).join(' / ')) + (i.sinLugar.length > 12 ? '…' : '') + '</p>' : '<p class="nota">Todos los productos activos tienen su frente. Dentro de cada sector se ordenan por ABC y los frentes que sobran se reparten por volumen de picking (los A primero). Los que no entran en su sector quedan en el sector con lugar más cercano.</p>'); })() +
       '<p class="nota">Clase del producto: en canchas, la de picking (bultos, ' + esc((abcProd.periodos && abcProd.periodos.picking || []).length || 3) + ' meses); en pallets en piso, la de estibas (pallets, ' + esc((abcProd.periodos && abcProd.periodos.estibas || []).length || 6) + ' meses). Un código sin movimiento cuenta como C. Tocá la ubicación para verla en el mapa.</p>' +
       '<div class="tabla-caja"><table><thead><tr><th>Ubicación</th><th>Zona</th><th>SKU</th><th>Descripción</th><th>Clase</th><th>Qué hacer</th><th>Lugar sugerido</th></tr></thead><tbody>' +
       (r.mal.length ? r.mal.map(function (m) { return m.its.filter(function (i) { return i.cl !== m.zona; }).map(function (i) {
@@ -1933,5 +1946,5 @@
   }).catch(function () {});
   irVista(location.hash.slice(1) || 'mapa');
   aplicarPermisos();
-  cargarAbcProd();
+  cargarAbcProd(); cargarVigentes();
 })();
