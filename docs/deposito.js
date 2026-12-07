@@ -208,7 +208,7 @@
     //   En los bloques "de fondo" (Cancha 1 · derecha) la fila 2 está detrás de la 1, así que la columna entera es un frente.
     // · Todo producto ACTIVO (con venta de picking en el ABC o con stock en el depósito) tiene al menos un frente.
     //   Los que hoy no están en ninguna cancha van a la que tiene productos más parecidos (mismo calibre/envase y marca).
-    // · Los frentes que sobran se suman a los productos A según lo que pesan en el picking (hasta 4 por producto).
+    // · Cada producto arranca con los frentes que tiene hoy en esa cancha; los que sobran se reparten por volumen de picking (A primero).
     // · Dentro de la cancha: los más rápidos a los frentes A y más cerca de la reposición; los frentes de un mismo
     //   producto quedan pegados en la misma fila.
     var famDe = function (s) { var a = datoAbc(s); return a && a.f ? a.f : 'cod:' + s; };
@@ -239,11 +239,10 @@
         its.forEach(function (i) { var fk = famDe(i.s), u = infoDe(fk, i.s); if (u.cods.indexOf(String(i.s)) < 0) u.cods.push(String(i.s)); (g.fams[fk] = g.fams[fk] || {})[sk] = 1; });
       });
     });
-    // cada familia queda en UNA cancha: la que más frentes le da hoy
+    // cada familia sigue en TODAS las canchas donde está hoy (ej. el litro en Línea superior y en Cancha 4)
     var casa = {};
-    Object.keys(canchas).forEach(function (gn) { var g = canchas[gn]; Object.keys(g.fams).forEach(function (fk) { var n = Object.keys(g.fams[fk]).length; if (!casa[fk] || n > casa[fk].n) casa[fk] = { g: gn, n: n }; }); });
     var asignadas = {}; Object.keys(canchas).forEach(function (gn) { asignadas[gn] = []; });
-    Object.keys(casa).forEach(function (fk) { asignadas[casa[fk].g].push(fk); });
+    Object.keys(canchas).forEach(function (gn) { Object.keys(canchas[gn].fams).forEach(function (fk) { asignadas[gn].push(fk); casa[fk] = casa[fk] || { g: gn, n: 1 }; }); });
     // activos que no tienen frente: los del ABC de picking y los que tienen stock guardado en el depósito
     var activos = {};
     Object.keys(famInfo).forEach(function (fk) { if (famInfo[fk].activo) activos[fk] = 1; });
@@ -257,12 +256,18 @@
     Object.keys(canchas).forEach(function (gn) {
       if (libre(gn) >= 0) return;
       asignadas[gn].sort(function (p, q) { return famInfo[p].r - famInfo[q].r; });
-      while (libre(gn) < 0) { var fk = asignadas[gn].pop(); delete casa[fk]; nuevas.push(fk); }
+      while (libre(gn) < 0) {
+        var fk = asignadas[gn].pop(), enOtra = Object.keys(canchas).some(function (o) { return o !== gn && asignadas[o].indexOf(fk) >= 0; });
+        if (!enOtra) { delete casa[fk]; nuevas.push(fk); }
+      }
     });
+    // frentes realmente libres: los que no usa nadie hoy (cada producto cuenta con los frentes que ya ocupa)
+    var usados = function (gn) { return asignadas[gn].reduce(function (t, fk) { var f = canchas[gn].fams[fk]; return t + Math.max(1, f ? Object.keys(f).length : 0); }, 0); };
+    var libreReal = function (gn) { return canchas[gn].slots.length - usados(gn); };
     nuevas.forEach(function (fk) {
-      var pa = partes(fk), mejor = null;
+      var pa = partes(fk), mejor = null, hayReal = Object.keys(canchas).some(function (gn) { return libreReal(gn) > 0; });
       Object.keys(canchas).forEach(function (gn) {
-        if (libre(gn) <= 0) return;
+        if (libre(gn) <= 0 || (hayReal && libreReal(gn) <= 0)) return;
         var pts = 0; asignadas[gn].forEach(function (o) { var po = partes(o); if (pa.cal && po.cal === pa.cal) pts += 3; if (pa.m && po.m === pa.m) pts += 2; });
         var v = pts * 1000 + libre(gn);
         if (!mejor || v > mejor.v) mejor = { g: gn, v: v };
@@ -270,14 +275,24 @@
       if (mejor) { asignadas[mejor.g].push(fk); casa[fk] = { g: mejor.g, n: 0, nuevo: 1 }; } else sinLugar.push(fk);
     });
     Object.keys(canchas).forEach(function (gn) {
-      var g = canchas[gn], fams = asignadas[gn].map(function (fk) { var u = famInfo[fk]; return { fk: fk, u: u, q: 1 }; }).sort(function (p, q) { return p.u.r - q.u.r; });
+      // Frentes por producto: se arranca de los que tiene HOY en esa cancha (lo que ya funciona), mínimo 1.
+      // Si no alcanzan los frentes (por productos que entran), se le saca al que tiene más frentes para lo que vende.
+      // Si sobran, se reparten por volumen de picking (A primero). Ningún frente queda vacío.
+      var g = canchas[gn], fams = asignadas[gn].map(function (fk) { var u = famInfo[fk], hoy = g.fams[fk] ? Object.keys(g.fams[fk]).length : 0; return { fk: fk, u: u, q: Math.max(1, hoy) }; }).sort(function (p, q) { return p.u.r - q.u.r; });
       fams.forEach(function (x) { g.peso += x.u.w; });
-      // frentes de sobra → productos A, por peso de picking (D'Hondt), máximo 4 por producto
-      var sobra = g.slots.length - fams.length, aes = fams.filter(function (x) { return x.u.cl === 'A' && x.u.w > 0; });
-      while (sobra > 0 && aes.length) {
-        var m = null; aes.forEach(function (x) { if (x.q < 4 && (!m || x.u.w / (x.q + 1) > m.u.w / (m.q + 1))) m = x; });
-        if (!m) break; m.q++; sobra--;
+      var tot = function () { return fams.reduce(function (t, x) { return t + x.q; }, 0); };
+      while (tot() > g.slots.length) {
+        var mx = null; fams.forEach(function (x) { if (x.q > 1 && (!mx || x.q / (x.u.w || 0.001) > mx.q / (mx.u.w || 0.001))) mx = x; });
+        if (!mx) break; mx.q--;
       }
+      var sobra = g.slots.length - tot(), tope = Math.max(2, Math.floor(g.slots.length / 2));
+      [['A'], ['A', 'B', 'C']].forEach(function (cls) {
+        var cand = fams.filter(function (x) { return cls.indexOf(x.u.cl || 'C') >= 0 && x.u.w > 0; });
+        while (sobra > 0 && cand.length) {
+          var m = null; cand.forEach(function (x) { if (x.q < tope && (!m || x.u.w / (x.q + 1) > m.u.w / (m.q + 1))) m = x; });
+          if (!m) break; m.q++; sobra--;
+        }
+      });
       var bx = {}; g.slots.forEach(function (sl) { sl.x /= sl.n; sl.cel.sort(function (p, q) { return p.f - q.f; }); var t = bx[sl.bl] || (bx[sl.bl] = { s: 0, n: 0 }); t.s += sl.x; t.n++; });
       var ord = g.slots.slice().sort(function (p, q) {
         return (p.cat in orden ? orden[p.cat] : 3) - (q.cat in orden ? orden[q.cat] : 3) || bx[q.bl].s / bx[q.bl].n - bx[p.bl].s / bx[p.bl].n || (p.bl < q.bl ? -1 : p.bl > q.bl ? 1 : 0) || p.f - q.f || q.x - p.x;
@@ -929,7 +944,7 @@
       Object.keys(r.grupos).sort().map(function (g) { return fila(g, r.grupos[g]); }).join('') + fila('Total', t).replace('<tr>', '<tr style="font-weight:700">') + '</tbody></table></div></div>' +
       '<div class="caja-b"><div class="herr"><h2 style="margin:0;flex:1">Productos fuera de su zona</h2><button type="button" class="btn sec chico" id="a-plan">Plan sugerido (CSV)</button>' + (puede('layout') ? '<button type="button" class="btn sec chico" id="a-cat">Proponer categorías de las canchas</button>' + (leer('ldDepCatAntes', null) ? '<button type="button" class="btn sec chico" id="a-cat-x">Volver a las categorías anteriores</button>' : '') + '<button type="button" class="btn prim chico" id="a-fijar">Fijar posiciones de las canchas</button>' : '') + '<button type="button" class="btn sec chico" id="a-csv">Descargar (CSV para Excel)</button></div>' +
       (function () { var pl = plan(), i = planInfo; if (!pl || !i) return ''; return '<div class="cifras"><div class="cifra"><b>' + i.activos + '</b><span>productos activos (venta de picking o stock)</span></div><div class="cifra"><b>' + i.conFrente + '</b><span>con frente en las canchas según el plan</span></div><div class="cifra"><b>' + i.nuevos + '</b><span>hoy sin frente, el plan les da uno</span></div><div class="cifra"><b>' + i.frentes + '</b><span>frentes de picking en total</span></div></div>' +
-        (i.sinLugar.length ? '<p class="nota" style="color:#FFB35C"><b>No entran ' + i.sinLugar.length + ' productos</b> (faltan frentes): ' + esc(i.sinLugar.slice(0, 12).join(' / ')) + (i.sinLugar.length > 12 ? '…' : '') + '</p>' : '<p class="nota">Todos los productos activos tienen su frente. Los frentes que sobran se suman a los productos A (hasta 4 por producto).</p>'); })() +
+        (i.sinLugar.length ? '<p class="nota" style="color:#FFB35C"><b>No entran ' + i.sinLugar.length + ' productos</b> (faltan frentes): ' + esc(i.sinLugar.slice(0, 12).join(' / ')) + (i.sinLugar.length > 12 ? '…' : '') + '</p>' : '<p class="nota">Todos los productos activos tienen su frente. Cada producto mantiene los frentes que tiene hoy y los que sobran se reparten por volumen de picking (los A primero).</p>'); })() +
       '<p class="nota">Clase del producto: en canchas, la de picking (bultos, ' + esc((abcProd.periodos && abcProd.periodos.picking || []).length || 3) + ' meses); en pallets en piso, la de estibas (pallets, ' + esc((abcProd.periodos && abcProd.periodos.estibas || []).length || 6) + ' meses). Un código sin movimiento cuenta como C. Tocá la ubicación para verla en el mapa.</p>' +
       '<div class="tabla-caja"><table><thead><tr><th>Ubicación</th><th>Zona</th><th>SKU</th><th>Descripción</th><th>Clase</th><th>Qué hacer</th><th>Lugar sugerido</th></tr></thead><tbody>' +
       (r.mal.length ? r.mal.map(function (m) { return m.its.filter(function (i) { return i.cl !== m.zona; }).map(function (i) {
@@ -1518,7 +1533,7 @@
           'Esos movimientos aparecen en Recepción, en el celular y en el frente impreso ("Antes de guardar, mover (FEFO)").</li>' +
         '<li><b>Si el SKU no está en el depósito</b>, se usan los lugares del <b>plan sugerido</b> para su familia (los de menos recorrido según su clase de estibas). Si no hay, se usa otra posición vacía de su categoría, agrupando todo alrededor de la primera.</li>' +
         '<li>Si no alcanza el lugar, se avisa cuántos pallets quedan sin posición.</li></ol>') +
-      sec('Cómo se arma el plan sugerido', '<ul><li><b>Canchas</b>: cada producto se queda en la cancha donde está hoy. Todo producto activo (con venta de picking en el ABC o con stock guardado) tiene al menos un frente; los que hoy no tienen van a la cancha con productos más parecidos (mismo calibre/envase y marca). Los frentes que sobran se suman a los productos A según su peso en el picking (hasta 4). Los más rápidos van a los frentes A y más cerca de la reposición, y los frentes de un mismo producto quedan pegados. En casi todas las canchas cada fila mira a su pasillo (cada posición es un frente); en Cancha 1 · derecha la fila 2 está detrás de la 1, así que la columna entera es un frente y el producto queda uno delante del otro (se cambia en Editar layout → "Las filas de esta cancha"). Con "Fijar posiciones de las canchas" (pestaña ABC) el plan queda como posición oficial de cada frente.</li>' +
+      sec('Cómo se arma el plan sugerido', '<ul><li><b>Canchas</b>: cada producto se queda en la cancha donde está hoy. Todo producto activo (con venta de picking en el ABC o con stock guardado) tiene al menos un frente; los que hoy no tienen van a la cancha con productos más parecidos (mismo calibre/envase y marca). Cada producto arranca con los frentes que tiene hoy en esa cancha (mínimo 1) y los frentes que sobran se reparten según el volumen de picking (primero los A). Un producto que hoy está en dos canchas (por ejemplo el litro en Línea superior y Cancha 4) sigue en las dos. Los más rápidos van a los frentes A y más cerca de la reposición, y los frentes de un mismo producto quedan pegados. En casi todas las canchas cada fila mira a su pasillo (cada posición es un frente); en Cancha 1 · derecha la fila 2 está detrás de la 1, así que la columna entera es un frente y el producto queda uno delante del otro (se cambia en Editar layout → "Las filas de esta cancha"). Con "Fijar posiciones de las canchas" (pestaña ABC) el plan queda como posición oficial de cada frente.</li>' +
         '<li><b>Almacenamiento</b>: cada familia recibe una cantidad de lugares según su % de pallets. En orden de ranking, toma las posiciones con menos recorrido de autoelevador: desde el alero de carga y descarga hasta la posición, y de ahí a la punta derecha de cada cancha (pesada por lo que se pickea en ella). Cada familia arranca en su mejor lugar y se completa en el mismo bloque y la misma columna, así queda todo junto. El litro solo va al alero de litro y el pulmón solo recibe latas.</li>' +
         '<li>Es una sugerencia: no mueve nada. Se usa para decidir reacomodos y como respaldo de las posiciones sugeridas.</li></ul>') +
       sec('Frescura y bloqueo', '<ul><li><b>Bloqueo</b> = vencimiento − días de bloqueo del maestro de estibas. Desde esa fecha el producto no se despacha. Si el SKU no está en el maestro, se usa el vencimiento.</li>' +
