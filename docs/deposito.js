@@ -202,44 +202,91 @@
     if (!abcProd) return null;
     var res = {}, canchas = {}, centro = function (b, c) { return U.centro(b, c.f, c.c); };
     var orden = { A: 0, B: 1, C: 2 };
-    // canchas: la unidad es la COLUMNA del frente (fila 1 adelante, las de atrás detrás): una familia ocupa la
-    // columna entera, así los pallets del mismo producto quedan uno delante del otro y nunca en diagonal.
-    // Los códigos distintos de una misma familia (mismo producto físico) se juntan en el mismo frente.
+    // CANCHAS (estándar 07/12/2026):
+    // · Cada producto se queda en la cancha donde está hoy (la forma de trabajo ya aceitada).
+    // · La unidad es el FRENTE: en casi todas las canchas cada fila mira a su pasillo y cada posición es un frente.
+    //   En los bloques "de fondo" (Cancha 1 · derecha) la fila 2 está detrás de la 1, así que la columna entera es un frente.
+    // · Todo producto ACTIVO (con venta de picking en el ABC o con stock en el depósito) tiene al menos un frente.
+    //   Los que hoy no están en ninguna cancha van a la que tiene productos más parecidos (mismo calibre/envase y marca).
+    // · Los frentes que sobran se suman a los productos A según lo que pesan en el picking (hasta 4 por producto).
+    // · Dentro de la cancha: los más rápidos a los frentes A y más cerca de la reposición; los frentes de un mismo
+    //   producto quedan pegados en la misma fila.
+    var famDe = function (s) { var a = datoAbc(s); return a && a.f ? a.f : 'cod:' + s; };
+    var famInfo = {};
+    Object.keys(abcProd.articulos).forEach(function (cod) {
+      var a = abcProd.articulos[cod], fk = a.f || 'cod:' + cod;
+      var u = famInfo[fk] || (famInfo[fk] = { f: a.f || '', cods: [], r: 1e9, cl: '', w: 0, activo: false });
+      u.cods.push(String(cod)); if (a.p && !/^(HELADERA|HEL |GORRA|SILLA|SOMBRILLA|RACK|BANDEJA|TARIMA|PILON|BAJO COOLER|STA |CHAPADUR)/.test(a.f || '')) { u.activo = true; if ((a.pr || 1e9) < u.r) { u.r = a.pr || 1e9; u.cl = a.p; } u.w = Math.max(u.w, a.pw || 0); }
+    });
+    var infoDe = function (fk, s) { return famInfo[fk] || (famInfo[fk] = { f: '', cods: [String(s)], r: 1e9, cl: 'C', w: 0, activo: true }); };
+    var slots = {};
     Object.keys(layout.bloques).forEach(function (id) {
       var b = layout.bloques[id]; if (b.tipo !== 'cancha') return;
-      var g = canchas[b.grupo] || (canchas[b.grupo] = { col: {}, fam: {}, xmax: -1e9, ys: 0, n: 0, peso: 0 });
+      var fondo = b.fondo != null ? !!b.fondo : id === 'C1-D';
+      var g = canchas[b.grupo] || (canchas[b.grupo] = { slots: [], fams: {}, xmax: -1e9, ys: 0, n: 0, peso: 0 });
       g.xmax = Math.max(g.xmax, b.x + U.ancho(b));
+      var porCol = {};
       celdas(b).forEach(function (c) {
         var m = centro(b, c); g.ys += m.y; g.n++;
-        var ck = id + '|' + c.c, col = g.col[ck] || (g.col[ck] = { cel: [], x: 0, cat: '', n: 0 });
-        col.cel.push(c); col.x += m.x; col.n++; var ct = abcDe(c.k); if (ct && (!col.cat || orden[ct] < orden[col.cat])) col.cat = ct;
-        (pos[c.k] && pos[c.k].it || []).forEach(function (i) {
-          if (!i.s) return; var a = datoAbc(i.s), fk = a && a.f ? a.f : 'cod:' + i.s;
-          var u = g.fam[fk] || (g.fam[fk] = { cods: [], r: 1e9, f: a ? a.f : '', cl: 'C', w: 0, celdas: {} });
-          if (u.cods.indexOf(String(i.s)) < 0) u.cods.push(String(i.s));
-          if (a && a.pr && a.pr < u.r) { u.r = a.pr; u.cl = a.p || 'C'; } if (a && a.pw) u.w = Math.max(u.w, a.pw);
-          u.celdas[c.k] = 1;
-        });
+        var sk = fondo ? id + '|c' + c.c : c.k, sl = slots[sk];
+        if (!sl) { sl = slots[sk] = { g: b.grupo, bl: id, cel: [], cat: '', x: 0, n: 0, f: fondo ? 0 : c.f, c: c.c }; g.slots.push(sl); }
+        sl.cel.push(c); sl.x += m.x; sl.n++;
+        var ct = abcDe(c.k); if (ct && (!sl.cat || orden[ct] < orden[sl.cat])) sl.cat = ct;
+        var its = (pos[c.k] && pos[c.k].it || []).filter(function (i) { return i.s; });
+        if (!its.length && SEM.pos && SEM.pos[c.k]) its = (SEM.pos[c.k].it || []).filter(function (i) { return i.s; });
+        its.forEach(function (i) { var fk = famDe(i.s), u = infoDe(fk, i.s); if (u.cods.indexOf(String(i.s)) < 0) u.cods.push(String(i.s)); (g.fams[fk] = g.fams[fk] || {})[sk] = 1; });
       });
+    });
+    // cada familia queda en UNA cancha: la que más frentes le da hoy
+    var casa = {};
+    Object.keys(canchas).forEach(function (gn) { var g = canchas[gn]; Object.keys(g.fams).forEach(function (fk) { var n = Object.keys(g.fams[fk]).length; if (!casa[fk] || n > casa[fk].n) casa[fk] = { g: gn, n: n }; }); });
+    var asignadas = {}; Object.keys(canchas).forEach(function (gn) { asignadas[gn] = []; });
+    Object.keys(casa).forEach(function (fk) { asignadas[casa[fk].g].push(fk); });
+    // activos que no tienen frente: los del ABC de picking y los que tienen stock guardado en el depósito
+    var activos = {};
+    Object.keys(famInfo).forEach(function (fk) { if (famInfo[fk].activo) activos[fk] = 1; });
+    Object.keys(pos).forEach(function (k) { var b = layout.bloques[k.split('|')[0]]; if (!b || b.tipo === 'cancha') return; (pos[k].it || []).forEach(function (i) { if (i.s && +i.p > 0) { var fk = famDe(i.s); infoDe(fk, i.s); activos[fk] = 1; } }); });
+    Object.keys(casa).forEach(function (fk) { activos[fk] = 1; });
+    var partes = function (fk) { var t = String(famInfo[fk] && famInfo[fk].f || '').split(' · '); return { m: t[0] || '', cal: t[1] || '' }; };
+    var libre = function (gn) { return canchas[gn].slots.length - asignadas[gn].length; };
+    var nuevas = Object.keys(activos).filter(function (fk) { return !casa[fk]; }).sort(function (p, q) { return famInfo[p].r - famInfo[q].r; });
+    var sinLugar = [];
+    // si una cancha tiene más productos que frentes, los más lentos pasan a la lista de "nuevas" para ubicarse en otra
+    Object.keys(canchas).forEach(function (gn) {
+      if (libre(gn) >= 0) return;
+      asignadas[gn].sort(function (p, q) { return famInfo[p].r - famInfo[q].r; });
+      while (libre(gn) < 0) { var fk = asignadas[gn].pop(); delete casa[fk]; nuevas.push(fk); }
+    });
+    nuevas.forEach(function (fk) {
+      var pa = partes(fk), mejor = null;
+      Object.keys(canchas).forEach(function (gn) {
+        if (libre(gn) <= 0) return;
+        var pts = 0; asignadas[gn].forEach(function (o) { var po = partes(o); if (pa.cal && po.cal === pa.cal) pts += 3; if (pa.m && po.m === pa.m) pts += 2; });
+        var v = pts * 1000 + libre(gn);
+        if (!mejor || v > mejor.v) mejor = { g: gn, v: v };
+      });
+      if (mejor) { asignadas[mejor.g].push(fk); casa[fk] = { g: mejor.g, n: 0, nuevo: 1 }; } else sinLugar.push(fk);
     });
     Object.keys(canchas).forEach(function (gn) {
-      var g = canchas[gn];
-      var cols = Object.keys(g.col).map(function (k) { var c = g.col[k]; c.x /= c.n; c.cel.sort(function (p, q) { return p.f - q.f; }); return c; })
-        .sort(function (p, q) { return (p.cat in orden ? orden[p.cat] : 3) - (q.cat in orden ? orden[q.cat] : 3) || q.x - p.x; });
-      var fams = Object.keys(g.fam).map(function (k) { var u = g.fam[k]; u.nc = Object.keys(u.celdas).length; return u; }).sort(function (p, q) { return p.r - q.r; });
-      fams.forEach(function (u) { g.peso += u.w; });
-      // columnas por familia: las que ocupa hoy, redondeadas a columnas enteras; si no alcanzan, se recorta a las más grandes
-      var prof = cols.length ? Math.max.apply(null, cols.map(function (c) { return c.cel.length; })) : 1;
-      fams.forEach(function (u) { u.q = Math.max(1, Math.round(u.nc / prof)); });
-      var tot = function () { return fams.reduce(function (t, u) { return t + u.q; }, 0); };
-      while (tot() > cols.length) { var mx = fams.reduce(function (m, u) { return u.q > m.q ? u : m; }, fams[0]); if (mx.q <= 1) break; mx.q--; }
-      var ci = 0;
-      fams.forEach(function (u) {
-        for (var q = 0; q < u.q && ci < cols.length; q++, ci++) cols[ci].cel.forEach(function (c) { res[c.k] = { cods: u.cods, f: u.f, cl: u.cl, tipo: 'cancha' }; });
-        if (!u.q || ci > cols.length) u.sinLugar = 1;
+      var g = canchas[gn], fams = asignadas[gn].map(function (fk) { var u = famInfo[fk]; return { fk: fk, u: u, q: 1 }; }).sort(function (p, q) { return p.u.r - q.u.r; });
+      fams.forEach(function (x) { g.peso += x.u.w; });
+      // frentes de sobra → productos A, por peso de picking (D'Hondt), máximo 4 por producto
+      var sobra = g.slots.length - fams.length, aes = fams.filter(function (x) { return x.u.cl === 'A' && x.u.w > 0; });
+      while (sobra > 0 && aes.length) {
+        var m = null; aes.forEach(function (x) { if (x.q < 4 && (!m || x.u.w / (x.q + 1) > m.u.w / (m.q + 1))) m = x; });
+        if (!m) break; m.q++; sobra--;
+      }
+      var bx = {}; g.slots.forEach(function (sl) { sl.x /= sl.n; sl.cel.sort(function (p, q) { return p.f - q.f; }); var t = bx[sl.bl] || (bx[sl.bl] = { s: 0, n: 0 }); t.s += sl.x; t.n++; });
+      var ord = g.slots.slice().sort(function (p, q) {
+        return (p.cat in orden ? orden[p.cat] : 3) - (q.cat in orden ? orden[q.cat] : 3) || bx[q.bl].s / bx[q.bl].n - bx[p.bl].s / bx[p.bl].n || (p.bl < q.bl ? -1 : p.bl > q.bl ? 1 : 0) || p.f - q.f || q.x - p.x;
       });
-      g.sinLugar = fams.filter(function (u) { return !res[Object.keys(u.celdas)[0]] || res[Object.keys(u.celdas)[0]].f !== u.f; }).length;
+      var si = 0;
+      fams.forEach(function (x) {
+        for (var q = 0; q < x.q && si < ord.length; q++, si++) ord[si].cel.forEach(function (c) { res[c.k] = { cods: x.u.cods, f: x.u.f || ('Código ' + x.u.cods[0]), cl: x.u.cl || 'C', tipo: 'cancha', nuevo: casa[x.fk] && casa[x.fk].nuevo ? 1 : 0, frentes: x.q }; });
+      });
     });
+    planInfo = { activos: Object.keys(activos).length, conFrente: Object.keys(activos).length - sinLugar.length, nuevos: Object.keys(casa).filter(function (fk) { return casa[fk].nuevo; }).length,
+      sinLugar: sinLugar.map(function (fk) { return famInfo[fk].f || famInfo[fk].cods[0]; }), frentes: Object.keys(canchas).reduce(function (t, gn) { return t + canchas[gn].slots.length; }, 0) };
     // puntos de reposición: punta derecha de cada cancha, pesada por lo que se pickea ahí
     var rep = Object.keys(canchas).map(function (gn) { var g = canchas[gn]; return { x: g.xmax, y: g.ys / Math.max(1, g.n), w: g.peso || 1 }; });
     var wTot = rep.reduce(function (t, r) { return t + r.w; }, 0) || 1;
@@ -278,7 +325,7 @@
     });
     return res;
   }
-  var planVista = null; // el plan que se está pintando (modo de color "Plan sugerido")
+  var planVista = null, planInfo = null; // el plan que se está pintando (modo de color "Plan sugerido")
   function sugTxt(x) { return x ? x.cods.join(' / ') + (x.f ? ' — ' + x.f : '') + ' (clase ' + x.cl + ')' : 'sin sugerencia'; }
   // deja como "posición oficial" de cada frente de cancha el SKU del plan (deposito/asig): lo usan el celular y la adherencia
   function fijarCanchas() {
@@ -636,6 +683,7 @@
         '<label class="campo">Tipo<select id="b-tipo"><option value="cancha"' + (b.tipo === 'cancha' ? ' selected' : '') + '>Cancha (frentes)</option><option value="piso"' + (b.tipo === 'piso' ? ' selected' : '') + '>Pallets en piso</option><option value="rack"' + (b.tipo === 'rack' ? ' selected' : '') + '>Rack</option></select></label></div>' +
         '<div class="grid2"><label class="campo">Filas<input id="b-filas" type="number" min="1" value="' + b.filas + '"></label><label class="campo">Posiciones por fila<input id="b-cols" type="number" min="1" value="' + b.cols + '"></label></div>' +
         '<div class="grid2"><label class="campo">Apilabilidad<input id="b-apil" type="number" min="1" max="6" value="' + b.apil + '"></label><label class="campo">Pallets por frente (fondo)<input id="b-prof" type="number" min="1" value="' + (b.prof || 1) + '"></label></div>' +
+        (b.tipo === 'cancha' ? '<label class="campo">Las filas de esta cancha<select id="b-fondo"><option value="0"' + (!(b.fondo != null ? b.fondo : b.id === 'C1-D') ? ' selected' : '') + '>Cada fila mira a su pasillo (una posición = un frente)</option><option value="1"' + ((b.fondo != null ? b.fondo : b.id === 'C1-D') ? ' selected' : '') + '>La fila 2 está detrás de la 1 (la columna es un frente)</option></select></label>' : '') +
         (b.tipo !== 'cancha' ? '<div class="grid2"><label class="campo">La fila 1 (calle del autoelevador) está<select id="b-giro">' + [[0, 'arriba'], [90, 'a la derecha'], [180, 'abajo'], [270, 'a la izquierda']].map(function (o) { return '<option value="' + o[0] + '"' + ((+b.giro || 0) === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' +
           '<div class="campo">&nbsp;<button type="button" class="btn sec chico" id="b-rotar">Rotar grilla 90°</button></div></div><p class="nota">La línea celeste punteada del mapa marca la fila 1. Al rotar, el bloque no se mueve: se renumeran filas y posiciones, y los pallets de hoy quedan en su mismo lugar físico.</p>' : '') +
         '<div class="grid2"><label class="campo">Ancho posición (m)<input id="b-cw" value="' + b.cw + '"></label><label class="campo">Largo posición (m)<input id="b-ch" value="' + b.ch + '"></label></div>' +
@@ -688,6 +736,7 @@
       aviso('Grilla de ' + b.nombre + ' rotada: la fila 1 quedó ' + { 0: 'arriba', 90: 'a la derecha', 180: 'abajo', 270: 'a la izquierda' }[g] + '.' + (viejos.length ? ' Se renumeraron ' + viejos.length + ' posiciones cargadas de hoy.' : ''));
     };
     var bg = document.getElementById('b-giro'); if (bg) bg.onchange = function () { rotarA(+bg.value); };
+    var bfo = document.getElementById('b-fondo'); if (bfo) bfo.onchange = function () { b.fondo = +bfo.value; guardarLayout(); dibujar(); panelEdit(); };
     var br0 = document.getElementById('b-rotar'); if (br0) br0.onclick = function () { rotarA(((+b.giro || 0) + 90) % 360); };
     var tg = document.getElementById('b-toggle');
     if (tg) tg.onclick = function () { var fc = sel.split('|')[1]; b.off = b.off || {}; if (b.off[fc]) delete b.off[fc]; else b.off[fc] = 1; guardarLayout(); dibujar(); panelEdit(); };
@@ -842,6 +891,8 @@
       '<div class="caja-b"><h2>Por cancha / zona</h2><div class="tabla-caja"><table>' + cab + '<tbody>' +
       Object.keys(r.grupos).sort().map(function (g) { return fila(g, r.grupos[g]); }).join('') + fila('Total', t).replace('<tr>', '<tr style="font-weight:700">') + '</tbody></table></div></div>' +
       '<div class="caja-b"><div class="herr"><h2 style="margin:0;flex:1">Productos fuera de su zona</h2><button type="button" class="btn sec chico" id="a-plan">Plan sugerido (CSV)</button>' + (puede('layout') ? '<button type="button" class="btn prim chico" id="a-fijar">Fijar posiciones de las canchas</button>' : '') + '<button type="button" class="btn sec chico" id="a-csv">Descargar (CSV para Excel)</button></div>' +
+      (function () { var pl = plan(), i = planInfo; if (!pl || !i) return ''; return '<div class="cifras"><div class="cifra"><b>' + i.activos + '</b><span>productos activos (venta de picking o stock)</span></div><div class="cifra"><b>' + i.conFrente + '</b><span>con frente en las canchas según el plan</span></div><div class="cifra"><b>' + i.nuevos + '</b><span>hoy sin frente, el plan les da uno</span></div><div class="cifra"><b>' + i.frentes + '</b><span>frentes de picking en total</span></div></div>' +
+        (i.sinLugar.length ? '<p class="nota" style="color:#FFB35C"><b>No entran ' + i.sinLugar.length + ' productos</b> (faltan frentes): ' + esc(i.sinLugar.slice(0, 12).join(' / ')) + (i.sinLugar.length > 12 ? '…' : '') + '</p>' : '<p class="nota">Todos los productos activos tienen su frente. Los frentes que sobran se suman a los productos A (hasta 4 por producto).</p>'); })() +
       '<p class="nota">Clase del producto: en canchas, la de picking (bultos, ' + esc((abcProd.periodos && abcProd.periodos.picking || []).length || 3) + ' meses); en pallets en piso, la de estibas (pallets, ' + esc((abcProd.periodos && abcProd.periodos.estibas || []).length || 6) + ' meses). Un código sin movimiento cuenta como C. Tocá la ubicación para verla en el mapa.</p>' +
       '<div class="tabla-caja"><table><thead><tr><th>Ubicación</th><th>Zona</th><th>SKU</th><th>Descripción</th><th>Clase</th><th>Qué hacer</th><th>Lugar sugerido</th></tr></thead><tbody>' +
       (r.mal.length ? r.mal.map(function (m) { return m.its.filter(function (i) { return i.cl !== m.zona; }).map(function (i) {
