@@ -232,8 +232,10 @@
         if (!sl) { sl = slots[sk] = { g: b.grupo, bl: id, cel: [], cat: '', x: 0, n: 0, f: fondo ? 0 : c.f, c: c.c }; g.slots.push(sl); }
         sl.cel.push(c); sl.x += m.x; sl.n++;
         var ct = abcDe(c.k); if (ct && (!sl.cat || orden[ct] < orden[sl.cat])) sl.cat = ct;
-        var its = (pos[c.k] && pos[c.k].it || []).filter(function (i) { return i.s; });
-        if (!its.length && SEM.pos && SEM.pos[c.k]) its = (SEM.pos[c.k].it || []).filter(function (i) { return i.s; });
+        // qué producto "es de" este frente: el SKU oficial (fijado), si no el de la planilla de layout y si no lo que hay hoy.
+        // Así el plan no cambia cada vez que se mueve un pallet durante el día.
+        var its = asigOf[c.k] ? [{ s: asigOf[c.k] }] : SEM.pos && SEM.pos[c.k] ? (SEM.pos[c.k].it || []).filter(function (i) { return i.s; }) : [];
+        if (!its.length) its = (pos[c.k] && pos[c.k].it || []).filter(function (i) { return i.s; });
         its.forEach(function (i) { var fk = famDe(i.s), u = infoDe(fk, i.s); if (u.cods.indexOf(String(i.s)) < 0) u.cods.push(String(i.s)); (g.fams[fk] = g.fams[fk] || {})[sk] = 1; });
       });
     });
@@ -325,16 +327,19 @@
     });
     return res;
   }
-  var planVista = null, planInfo = null; // el plan que se está pintando (modo de color "Plan sugerido")
+  var planVista = null, planInfo = null, asigOf = leer('ldDepAsigWeb', {}); // asigOf: SKU oficial de cada frente de cancha (deposito/asig)
+  // el código que se muestra para un frente del plan: el que ya está ahí si es de la familia; si no, el primero
+  function codPlan(k, sg) { if (!sg) return ''; var hoy = (pos[k] && pos[k].it || []).map(function (i) { return String(i.s); }); return sg.cods.filter(function (c) { return hoy.indexOf(c) >= 0; })[0] || (asigOf[k] && sg.cods.indexOf(String(asigOf[k])) >= 0 ? String(asigOf[k]) : sg.cods[0]); } // el plan que se está pintando (modo de color "Plan sugerido")
   function sugTxt(x) { return x ? x.cods.join(' / ') + (x.f ? ' — ' + x.f : '') + ' (clase ' + x.cl + ')' : 'sin sugerencia'; }
   // deja como "posición oficial" de cada frente de cancha el SKU del plan (deposito/asig): lo usan el celular y la adherencia
   function fijarCanchas() {
     var pl = plan(); if (!pl) return aviso('Falta el ABC para armar el plan.');
     var asig = {}, n = 0;
-    Object.keys(pl).forEach(function (k) { var x = pl[k]; if (x.tipo !== 'cancha') return; var act = (pos[k] && pos[k].it || []).map(function (i) { return String(i.s); }); var c = x.cods.filter(function (cd) { return act.indexOf(cd) >= 0; })[0] || x.cods[0]; asig[k.replace('|', '~')] = c; n++; });
+    Object.keys(pl).forEach(function (k) { var x = pl[k]; if (x.tipo !== 'cancha') return; asig[k.replace('|', '~')] = codPlan(k, x); n++; });
     if (!n) return aviso('No hay frentes de cancha con producto para fijar.');
     if (!confirm('Se van a fijar ' + n + ' frentes de cancha con el SKU del plan sugerido (columna entera por producto). Los pallets no se mueven: después se reacomodan con las tareas. ¿Seguimos?')) return;
     subir('patch', 'deposito/asig', asig);
+    Object.keys(asig).forEach(function (k) { asigOf[k.replace('~', '|')] = asig[k]; }); guardar('ldDepAsigWeb', asigOf);
     aviso('Listo: ' + n + ' frentes de cancha quedaron con su SKU oficial. El celular y el mapa ya los usan.');
   }
   function cargarPlanilla() {
@@ -455,7 +460,7 @@
         if (!sg && (cfg.color === 'sug' || !p || !p.it || !p.it.length)) return;
         var mc = U.centro(b, x.f, x.c), ll = aLL(mc.x, mc.y);
         if (!bnd.contains(ll)) return;
-        var t = sg ? sg.cods[0] : p.it.map(function (i) { return i.s; }).join('/');
+        var t = sg ? codPlan(x.k, sg) : p.it.map(function (i) { return i.s; }).join('/');
         L.tooltip({ permanent: true, direction: 'center', className: 'etq', interactive: false }).setLatLng(ll).setContent(esc(t)).addTo(capaEtq);
       });
     });
@@ -567,8 +572,8 @@
       if (frs.length) h += '<div class="tarj" style="border-left:4px solid ' + FRES.bloq + '"><h3>Frescura</h3>' + frs.map(function (x) { return '<p><b>' + esc(x.i.s) + '</b> × ' + x.i.p + ' ' + fresChip(x.f) + '<br><span class="sub">' + esc(fresTxt(x.f)) + '</span></p>'; }).join('') +
         '<div class="fila-btn"><button type="button" class="btn prim chico" id="p-fres">Imprimir planilla SKU frescura</button></div></div>';
       if (abcProd) { var sg = (planVista || plan() || {})[sel];
-        h += '<div class="tarj"><h3>Sugerencia para esta posición</h3><p><b>' + esc(sugTxt(sg)) + '</b></p>' +
-          '<p class="nota">' + (b.tipo === 'cancha' ? 'Reacomoda los SKU que ya están en esta cancha: los más rápidos de picking a los frentes A y a los más cercanos a la reposición (derecha).' : 'Lugares por familia según el % de pallets que mueve; los más rápidos, en las posiciones con menos recorrido desde el alero y hacia las canchas.') + '</p></div>'; }
+        h += '<div class="tarj"><h3>Sugerencia para esta posición</h3><p>Hoy: <b>' + esc((p.it || []).map(function (i) { return i.s; }).join(' / ') || 'vacía') + '</b><br>Va: <b>' + esc(sg ? codPlan(sel, sg) + ' · ' + (descSku(codPlan(sel, sg)) || sg.f) : 'sin sugerencia') + '</b>' + (sg ? ' (clase ' + esc(sg.cl) + ')' : '') + '</p>' +
+          '<p class="nota">' + (b.tipo === 'cancha' ? 'Cada producto sigue en su cancha. Todo producto activo tiene su frente, los A suman frentes extra y los más rápidos van a los frentes A, cerca de la reposición. "Hoy" es lo que hay cargado hoy; "Va" es lo que pide el plan (es lo mismo que la columna "SKU sugerido" del CSV).' : 'Lugares por familia según el % de pallets que mueve; los más rápidos, en las posiciones con menos recorrido desde el alero y hacia las canchas.') + '</p></div>'; }
     } else {
       if (cfg.color === 'fres') { var fl = fresLista(); h += '<div class="tarj"><h2>Frescura</h2><p>' + (fl.length ? '<b>' + fl.length + '</b> posiciones con pallets bloqueados o con bloqueo en ≤ ' + (+cfg.fres || 30) + ' días. Tocá una en rojo o ámbar para imprimir su planilla.' : 'No hay pallets con problema de frescura con ese margen.') + '</p>' +
         '<div class="fila-btn"><button type="button" class="btn prim chico" id="p-fres-todas">Ver la lista y elegir cuáles imprimir</button></div></div>'; }
@@ -933,7 +938,7 @@
       celdas(b).forEach(function (c) {
         var hoy = (pos[c.k] && pos[c.k].it || []).filter(function (i) { return i.s; }).map(function (i) { return i.s; }), sg = pl[c.k];
         var cambia = sg ? !sg.cods.some(function (x) { return hoy.indexOf(x) >= 0; }) : hoy.length > 0;
-        filas.push([DIA, abcProd ? abcProd.mes : '', b.grupo, b.nombre, c.f + 1, c.c + 1, abcDe(c.k), hoy.join(' / '), hoy.map(descSku).join(' / '), sg ? sg.cods.join(' / ') : '', sg ? sg.f : '', sg ? sg.cl : '', cambia ? 'Sí' : 'No']);
+        filas.push([DIA, abcProd ? abcProd.mes : '', b.grupo, b.nombre, c.f + 1, c.c + 1, abcDe(c.k), hoy.join(' / '), hoy.map(descSku).join(' / '), sg ? codPlan(c.k, sg) : '', sg ? (descSku(codPlan(c.k, sg)) || sg.f) + (sg.cods.length > 1 ? ' (mismo producto: ' + sg.cods.join(' / ') + ')' : '') : '', sg ? sg.cl : '', cambia ? 'Sí' : 'No']);
       });
     });
     var csv = '\ufeff' + filas.map(function (f) { return f.map(function (v) { v = String(v); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(';'); }).join('\n');
@@ -1607,6 +1612,7 @@
       }
     }, falla));
     fb.get('deposito/maestro').then(function (v) { if (v && v.sku) { maestro = v; guardar('ldDepMaestro', maestro); if (vista === 'recepcion') vistaRecepcion(); } else if (maestro) subir('put', 'deposito/maestro', maestro); }).catch(function () {});
+    fb.get('deposito/asig').then(function (v) { var a = {}; Object.keys(v || {}).forEach(function (k) { a[k.replace('~', '|')] = v[k]; }); asigOf = a; guardar('ldDepAsigWeb', asigOf); if (cfg.color === 'sug') restilar(); }).catch(function () {});
     fb.get('deposito/skus').then(function (v) { if (v && Object.keys(v).length) { skus = v; guardar('ldDepSkus', skus); if (vista === 'skus') vistaSkus(); panel(); } else if (Object.keys(skus).length) subir('put', 'deposito/skus', skus); }).catch(function () {});
     fb.get('deposito/resumen').then(function (v) { if (v) { Object.assign(resumenes, v); guardar('ldDepResumen', resumenes); if (vista === 'ocupacion') vistaOcupacion(); } }).catch(function () {});
   }
