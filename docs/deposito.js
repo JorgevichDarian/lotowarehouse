@@ -232,6 +232,19 @@
     if (/SIDRA|JAGER/.test(marca)) return 'cajas';
     return 'mkt';
   }
+  // productos que no están en el ABC (sin familia): se clasifican por la descripción del SKU
+  function sectorDesc(d) {
+    d = String(d || '').toUpperCase().split(' · ')[0];
+    if (!d) return 'mkt';
+    if (/KEG|BARRIL|\b(20|30|50) ?L\b/.test(d)) return 'cajas';
+    var beb = /^(PEPSI|7 ?UP|SEVEN|MIRINDA|PDT|PASO|H2OH|GATORADE|GLACIAR|ECO|NESTLE|NPV|RED BULL|RB |ROCKSTAR)/.test(d);
+    var cer = /^(QUILMES|ANDES|BRAHMA|STELLA|CORONA|PATAGONIA|PATAGO|BUD|MICHELOB|STOUT)/.test(d);
+    var vol = 0, m = d.match(/(\d+(?:[.,]\d+)?)\s*L\b/); if (m) vol = parseFloat(m[1].replace(',', '.')) * 1000; else { m = d.match(/(\d{3,4})\s*(?:CC|#|$)/) || d.match(/(?:PET|LAT|CAN|RET|OW|VD)\D*(\d{3,4})/); if (m) vol = +m[1]; }
+    if (beb) return vol >= 1500 ? 'fam' : 'ss';
+    if (cer) { if (/\bLAT|\bCAN\b/.test(d)) return 'latas'; if (/RET|1000|970|975|710|730/.test(d)) return 'litro'; return 'cajas'; }
+    if (/SIDRA|JAGER/.test(d)) return 'cajas';
+    return 'mkt';
+  }
   var LITRO_CAN = { 'L-SUP': 1, 'C4-A': 1, 'C4-B': 1, 'C4-C': 1 };
   function esFondo(b) { return b.fondo != null ? !!+b.fondo : !!FONDO[b.id]; }
   function plan() {
@@ -279,7 +292,7 @@
     Object.keys(famInfo).forEach(function (fk) { if (famInfo[fk].activo && !/^(HELADERA|HEL |GORRA|SILLA|SOMBRILLA|RACK|BANDEJA|TARIMA|PILON|BAJO COOLER|STA |CHAPADUR)/.test(famInfo[fk].f)) activos[fk] = 1; });
     Object.keys(pos).forEach(function (k) { var b = layout.bloques[k.split('|')[0]]; if (!b || b.tipo === 'cancha') return; (pos[k].it || []).forEach(function (i) { if (i.s && +i.p > 0) { var fk = famDe(i.s); infoDe(fk, i.s); activos[fk] = 1; } }); });
     slots.forEach(function (sl) { Object.keys(sl.hoy).forEach(function (fk) { activos[fk] = 1; }); });
-    var secFam = {}; Object.keys(activos).forEach(function (fk) { secFam[fk] = sectorProd(famInfo[fk].f); });
+    var secFam = {}; Object.keys(activos).forEach(function (fk) { secFam[fk] = famInfo[fk].f ? sectorProd(famInfo[fk].f) : sectorDesc(descSku(famInfo[fk].cods[0])); });
     // 1) cada frente se queda con el producto que tiene hoy, si ese producto es de ese sector (el de más peso si hay dos)
     var q = {}, frentesDe = {};
     slots.forEach(function (sl) {
