@@ -202,27 +202,43 @@
     if (!abcProd) return null;
     var res = {}, canchas = {}, centro = function (b, c) { return U.centro(b, c.f, c.c); };
     var orden = { A: 0, B: 1, C: 2 };
+    // canchas: la unidad es la COLUMNA del frente (fila 1 adelante, las de atrás detrás): una familia ocupa la
+    // columna entera, así los pallets del mismo producto quedan uno delante del otro y nunca en diagonal.
+    // Los códigos distintos de una misma familia (mismo producto físico) se juntan en el mismo frente.
     Object.keys(layout.bloques).forEach(function (id) {
       var b = layout.bloques[id]; if (b.tipo !== 'cancha') return;
-      var g = canchas[b.grupo] || (canchas[b.grupo] = { fr: [], uds: [], xmax: -1e9, ys: 0, n: 0, peso: 0 });
+      var g = canchas[b.grupo] || (canchas[b.grupo] = { col: {}, fam: {}, xmax: -1e9, ys: 0, n: 0, peso: 0 });
       g.xmax = Math.max(g.xmax, b.x + U.ancho(b));
       celdas(b).forEach(function (c) {
         var m = centro(b, c); g.ys += m.y; g.n++;
-        g.fr.push({ k: c.k, x: m.x, cat: abcDe(c.k) });
-        var its = (pos[c.k] && pos[c.k].it || []).filter(function (i) { return i.s; });
-        if (its.length) {
-          var r = 1e9, w = 0, f = '', cl = '';
-          its.forEach(function (i) { var a = datoAbc(i.s); if (a && a.pr && a.pr < r) { r = a.pr; f = a.f; cl = a.p; } if (a && a.pw) w = Math.max(w, a.pw); });
-          g.uds.push({ cods: its.map(function (i) { return i.s; }), r: r, f: f, cl: cl || 'C', w: w });
-        }
+        var ck = id + '|' + c.c, col = g.col[ck] || (g.col[ck] = { cel: [], x: 0, cat: '', n: 0 });
+        col.cel.push(c); col.x += m.x; col.n++; var ct = abcDe(c.k); if (ct && (!col.cat || orden[ct] < orden[col.cat])) col.cat = ct;
+        (pos[c.k] && pos[c.k].it || []).forEach(function (i) {
+          if (!i.s) return; var a = datoAbc(i.s), fk = a && a.f ? a.f : 'cod:' + i.s;
+          var u = g.fam[fk] || (g.fam[fk] = { cods: [], r: 1e9, f: a ? a.f : '', cl: 'C', w: 0, celdas: {} });
+          if (u.cods.indexOf(String(i.s)) < 0) u.cods.push(String(i.s));
+          if (a && a.pr && a.pr < u.r) { u.r = a.pr; u.cl = a.p || 'C'; } if (a && a.pw) u.w = Math.max(u.w, a.pw);
+          u.celdas[c.k] = 1;
+        });
       });
     });
     Object.keys(canchas).forEach(function (gn) {
       var g = canchas[gn];
-      g.fr.sort(function (p, q) { return (p.cat in orden ? orden[p.cat] : 3) - (q.cat in orden ? orden[q.cat] : 3) || q.x - p.x; });
-      g.uds.sort(function (p, q) { return p.r - q.r; });
-      var vistos = {}; g.uds.forEach(function (u) { if (!vistos[u.f || u.cods[0]]) { vistos[u.f || u.cods[0]] = 1; g.peso += u.w; } });
-      g.uds.forEach(function (u, i) { if (g.fr[i]) res[g.fr[i].k] = { cods: u.cods, f: u.f, cl: u.cl, tipo: 'cancha' }; });
+      var cols = Object.keys(g.col).map(function (k) { var c = g.col[k]; c.x /= c.n; c.cel.sort(function (p, q) { return p.f - q.f; }); return c; })
+        .sort(function (p, q) { return (p.cat in orden ? orden[p.cat] : 3) - (q.cat in orden ? orden[q.cat] : 3) || q.x - p.x; });
+      var fams = Object.keys(g.fam).map(function (k) { var u = g.fam[k]; u.nc = Object.keys(u.celdas).length; return u; }).sort(function (p, q) { return p.r - q.r; });
+      fams.forEach(function (u) { g.peso += u.w; });
+      // columnas por familia: las que ocupa hoy, redondeadas a columnas enteras; si no alcanzan, se recorta a las más grandes
+      var prof = cols.length ? Math.max.apply(null, cols.map(function (c) { return c.cel.length; })) : 1;
+      fams.forEach(function (u) { u.q = Math.max(1, Math.round(u.nc / prof)); });
+      var tot = function () { return fams.reduce(function (t, u) { return t + u.q; }, 0); };
+      while (tot() > cols.length) { var mx = fams.reduce(function (m, u) { return u.q > m.q ? u : m; }, fams[0]); if (mx.q <= 1) break; mx.q--; }
+      var ci = 0;
+      fams.forEach(function (u) {
+        for (var q = 0; q < u.q && ci < cols.length; q++, ci++) cols[ci].cel.forEach(function (c) { res[c.k] = { cods: u.cods, f: u.f, cl: u.cl, tipo: 'cancha' }; });
+        if (!u.q || ci > cols.length) u.sinLugar = 1;
+      });
+      g.sinLugar = fams.filter(function (u) { return !res[Object.keys(u.celdas)[0]] || res[Object.keys(u.celdas)[0]].f !== u.f; }).length;
     });
     // puntos de reposición: punta derecha de cada cancha, pesada por lo que se pickea ahí
     var rep = Object.keys(canchas).map(function (gn) { var g = canchas[gn]; return { x: g.xmax, y: g.ys / Math.max(1, g.n), w: g.peso || 1 }; });
@@ -264,6 +280,16 @@
   }
   var planVista = null; // el plan que se está pintando (modo de color "Plan sugerido")
   function sugTxt(x) { return x ? x.cods.join(' / ') + (x.f ? ' — ' + x.f : '') + ' (clase ' + x.cl + ')' : 'sin sugerencia'; }
+  // deja como "posición oficial" de cada frente de cancha el SKU del plan (deposito/asig): lo usan el celular y la adherencia
+  function fijarCanchas() {
+    var pl = plan(); if (!pl) return aviso('Falta el ABC para armar el plan.');
+    var asig = {}, n = 0;
+    Object.keys(pl).forEach(function (k) { var x = pl[k]; if (x.tipo !== 'cancha') return; var act = (pos[k] && pos[k].it || []).map(function (i) { return String(i.s); }); var c = x.cods.filter(function (cd) { return act.indexOf(cd) >= 0; })[0] || x.cods[0]; asig[k.replace('|', '~')] = c; n++; });
+    if (!n) return aviso('No hay frentes de cancha con producto para fijar.');
+    if (!confirm('Se van a fijar ' + n + ' frentes de cancha con el SKU del plan sugerido (columna entera por producto). Los pallets no se mueven: después se reacomodan con las tareas. ¿Seguimos?')) return;
+    subir('patch', 'deposito/asig', asig);
+    aviso('Listo: ' + n + ' frentes de cancha quedaron con su SKU oficial. El celular y el mapa ya los usan.');
+  }
   function cargarPlanilla() {
     var n = 0, asig = {};
     Object.keys(SEM.pos || {}).forEach(function (k) {
@@ -815,7 +841,7 @@
       '<div class="caja-b"><h2>Adherencia por día</h2><div class="fig" id="hist-adh"></div><p class="nota">Para el seguimiento semanal (R1.1.5): se guarda cada día que se cargan o cambian posiciones.</p></div>' +
       '<div class="caja-b"><h2>Por cancha / zona</h2><div class="tabla-caja"><table>' + cab + '<tbody>' +
       Object.keys(r.grupos).sort().map(function (g) { return fila(g, r.grupos[g]); }).join('') + fila('Total', t).replace('<tr>', '<tr style="font-weight:700">') + '</tbody></table></div></div>' +
-      '<div class="caja-b"><div class="herr"><h2 style="margin:0;flex:1">Productos fuera de su zona</h2><button type="button" class="btn sec chico" id="a-plan">Plan sugerido (CSV)</button><button type="button" class="btn sec chico" id="a-csv">Descargar (CSV para Excel)</button></div>' +
+      '<div class="caja-b"><div class="herr"><h2 style="margin:0;flex:1">Productos fuera de su zona</h2><button type="button" class="btn sec chico" id="a-plan">Plan sugerido (CSV)</button>' + (puede('layout') ? '<button type="button" class="btn prim chico" id="a-fijar">Fijar posiciones de las canchas</button>' : '') + '<button type="button" class="btn sec chico" id="a-csv">Descargar (CSV para Excel)</button></div>' +
       '<p class="nota">Clase del producto: en canchas, la de picking (bultos, ' + esc((abcProd.periodos && abcProd.periodos.picking || []).length || 3) + ' meses); en pallets en piso, la de estibas (pallets, ' + esc((abcProd.periodos && abcProd.periodos.estibas || []).length || 6) + ' meses). Un código sin movimiento cuenta como C. Tocá la ubicación para verla en el mapa.</p>' +
       '<div class="tabla-caja"><table><thead><tr><th>Ubicación</th><th>Zona</th><th>SKU</th><th>Descripción</th><th>Clase</th><th>Qué hacer</th><th>Lugar sugerido</th></tr></thead><tbody>' +
       (r.mal.length ? r.mal.map(function (m) { return m.its.filter(function (i) { return i.cl !== m.zona; }).map(function (i) {
@@ -827,6 +853,7 @@
     el.querySelectorAll('[data-ir]').forEach(function (a) { a.onclick = function (e) { e.preventDefault(); location.hash = 'mapa'; setTimeout(function () { irA(a.dataset.ir); }, 50); }; });
     document.getElementById('a-csv').onclick = function () { descargarCsvAbc(r); };
     document.getElementById('a-plan').onclick = descargarPlan;
+    var af = document.getElementById('a-fijar'); if (af) af.onclick = fijarCanchas;
     grafAdh();
   }
   function grafAdh() {
@@ -1373,7 +1400,8 @@
         '<li><b>Llega el camión.</b> En la PC (Recepción) o en el celular (Ingreso) se cargan los datos y se imprimen los frentes con QR. <b>Eso todavía no suma stock</b>: la estiba queda en "Pendientes de ubicar".</li>' +
         '<li><b>Se guarda cada pallet.</b> Con "Escanear QR" se escanea el frente, después "Guardar" y se escanea el cartel de la posición (o se toca en el plano). Recién ahí el pallet cuenta en el sistema, con su vencimiento y su lote.</li>' +
         '<li><b>Escanear QR es la puerta de entrada.</b> Al escanear un frente de estiba, el celular pregunta qué hacer con ese pallet: guardarlo (con la posición sugerida), moverlo a otra posición (rotar o reubicar), llevarlo a una cancha o cumplir un pedido de reposición de ese SKU. Al escanear el cartel de una posición se puede ingresar, mover, contar o, si es una cancha, pedir reposición.</li>' +
-        '<li><b>Reposición de canchas.</b> El <b>pickero</b> escanea el cartel del frente que se está quedando sin producto y elige el SKU. El pedido le llega al <b>autoelevador</b>: el celular vibra y le dice "te pidieron el 17358, buscalo en tal posición" (la que vence primero). Él toca "Lo llevo", escanea el frente del pallet (si hay uno que vence antes, le avisa por FEFO) y el cartel del frente de la cancha. Recién ahí el stock pasa del depósito a la cancha y el pedido queda cumplido, con su tiempo de atención.</li>' +
+        '<li><b>Reposición de canchas.</b> El <b>pickero</b> escanea el cartel del frente que se está quedando sin producto y elige el SKU. El pedido le llega al <b>autoelevador</b> en "Tareas autoelevador" (el celular vibra) con la tarea armada: "sacá de tal posición el pallet que vence primero y llevalo a tal frente". <b>El autoelevador no escanea nada</b>: toca "Lo llevo" y, al dejarlo, "Listo, lo dejé". Después el pickero toca "Confirmar llegada", escanea el cartel del frente y el frente del pallet que llegó: recién ahí el stock pasa a la cancha y se libera la posición de donde salió.</li>' +
+        '<li><b>Ingresos de planta.</b> Cuando el verificador da de alta la estiba (Recepción en la web o Ingreso en el celular), al autoelevador le aparece en "Tareas autoelevador" la lista de pasos: primero los movimientos FEFO (correr pallets viejos adelante) y después dónde guardar cada pallet nuevo. Va tocando "Hecho" en cada paso o "Hacer todo"; cada OK mueve el stock. Si una posición no le sirve, toca "Otra posición".</li>' +
         '<li><b>Otras herramientas</b> (abajo en el inicio): vencimientos (FEFO), inventario rotativo y mover a mano.</li>' +
         '<li>Si un frente no se lee, se puede escribir el código. Los frentes que faltan se reimprimen desde Pendientes de ubicar.</li></ol>') +
       sec('Indicadores DPO 1.1 y 1.2: qué se mide y cómo', '<p>La idea es medir, con los mismos datos que se cargan día a día, lo que pide el Handbook del pilar Almacén: que el layout respete la curva ABC (1.1) y que la capacidad se use bien (1.2). Cada día queda guardado un valor y en la pestaña Indicadores se ve el resumen semanal que pide la auditoría.</p>' +
@@ -1400,7 +1428,7 @@
           'Esos movimientos aparecen en Recepción, en el celular y en el frente impreso ("Antes de guardar, mover (FEFO)").</li>' +
         '<li><b>Si el SKU no está en el depósito</b>, se usan los lugares del <b>plan sugerido</b> para su familia (los de menos recorrido según su clase de estibas). Si no hay, se usa otra posición vacía de su categoría, agrupando todo alrededor de la primera.</li>' +
         '<li>Si no alcanza el lugar, se avisa cuántos pallets quedan sin posición.</li></ol>') +
-      sec('Cómo se arma el plan sugerido', '<ul><li><b>Canchas</b>: dentro de cada cancha se reacomodan los SKU que ya tiene. Los más rápidos de picking van a los frentes A y, entre iguales, a los más cercanos a la reposición, que entra por la derecha. El pedido terminado se deja arriba para verificar.</li>' +
+      sec('Cómo se arma el plan sugerido', '<ul><li><b>Canchas</b>: la unidad es la <b>columna</b> del frente (fila 1 adelante y las de atrás detrás). Cada producto ocupa columnas enteras, así sus pallets quedan uno delante del otro y nunca en diagonal; los códigos distintos de una misma familia (mismo producto) van juntos. Los más rápidos de picking van a las columnas A y, entre iguales, a las más cercanas a la reposición (derecha). Con "Fijar posiciones de las canchas" (pestaña ABC) el plan queda como posición oficial de cada frente: la usan el celular al pedir reposición y la adherencia.</li>' +
         '<li><b>Almacenamiento</b>: cada familia recibe una cantidad de lugares según su % de pallets. En orden de ranking, toma las posiciones con menos recorrido de autoelevador: desde el alero de carga y descarga hasta la posición, y de ahí a la punta derecha de cada cancha (pesada por lo que se pickea en ella). Cada familia arranca en su mejor lugar y se completa en el mismo bloque y la misma columna, así queda todo junto. El litro solo va al alero de litro y el pulmón solo recibe latas.</li>' +
         '<li>Es una sugerencia: no mueve nada. Se usa para decidir reacomodos y como respaldo de las posiciones sugeridas.</li></ul>') +
       sec('Frescura y bloqueo', '<ul><li><b>Bloqueo</b> = vencimiento − días de bloqueo del maestro de estibas. Desde esa fecha el producto no se despacha. Si el SKU no está en el maestro, se usa el vencimiento.</li>' +
