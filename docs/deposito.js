@@ -271,7 +271,8 @@
     //   al lado de su misma marca o calibre. Si no hay lugar, se le saca un frente al que más frentes tiene para lo que vende.
     // · En las canchas "de fondo" la columna es un frente: el mismo producto adelante y atrás.
     // · Los frentes que quedan libres se los lleva el vecino que más vende.
-    var famDe = function (s) { var a = datoAbc(s); return a && a.f ? a.f : 'cod:' + s; };
+    heredado = {};
+    var famDe = function (s) { var a = datoAbc(s); if (a && a.f) return a.f; if (lanzVigente(s)) return 'cod:' + s; var h = familiaHeredada(s); return h ? h.f : 'cod:' + s; };
     var famInfo = {};
     Object.keys(abcProd.articulos).forEach(function (cod) {
       var a = abcProd.articulos[cod], fk = a.f || 'cod:' + cod;
@@ -305,11 +306,17 @@
     Object.keys(famInfo).forEach(function (fk) { if (famInfo[fk].activo && !/^(HELADERA|HEL |GORRA|SILLA|SOMBRILLA|RACK|BANDEJA|TARIMA|PILON|BAJO COOLER|STA |CHAPADUR)/.test(famInfo[fk].f)) activos[fk] = 1; });
     Object.keys(pos).forEach(function (k) { var b = layout.bloques[k.split('|')[0]]; if (!b || b.tipo === 'cancha') return; (pos[k].it || []).forEach(function (i) { if (i.s && +i.p > 0) { var fk = famDe(i.s); infoDe(fk, i.s); activos[fk] = 1; } }); });
     slots.forEach(function (sl) { Object.keys(sl.hoy).forEach(function (fk) { activos[fk] = 1; }); });
+    // lanzamientos vigentes: entran siempre y van primero (clase A, puesto 0, peso alto para que tengan frentes)
+    var nLanz = 0;
+    Object.keys(lanz).forEach(function (cod) {
+      if (!lanzVigente(cod)) return; var fk = famDe(cod), u = infoDe(fk, cod); if (u.cods.indexOf(String(cod)) < 0) u.cods.push(String(cod));
+      u.lanz = 1; u.r = -1000 + (u.r < 1e9 ? u.r : 500); u.cl = 'A'; u.w = Math.max(u.w || 0, 1); activos[fk] = 1; nLanz++;
+    });
     // los artículos anulados en Chess no van a las canchas: una familia queda solo con sus códigos vigentes,
     // y si no le queda ninguno, sale del plan
     var anulados = 0;
     Object.keys(activos).forEach(function (fk) {
-      var u = famInfo[fk], vivos = u.cods.filter(function (c) { return !anuladoChess(c); });
+      var u = famInfo[fk], vivos = u.cods.filter(function (c) { return !anuladoChess(c) || lanzVigente(c); });
       if (!vivos.length) { delete activos[fk]; anulados++; } else u.cods = vivos;
     });
     var secFam = {}; Object.keys(activos).forEach(function (fk) { secFam[fk] = famInfo[fk].f ? sectorProd(famInfo[fk].f) : sectorDesc(descSku(famInfo[fk].cods[0])); });
@@ -377,10 +384,10 @@
     });
     slots.forEach(function (sl) {
       if (!sl.fam) return; var u = famInfo[sl.fam];
-      sl.cel.forEach(function (c) { res[c.k] = { cods: u.cods, f: u.f || ('Código ' + u.cods[0]), cl: u.cl || 'C', tipo: 'cancha', sec: sl.sec, prestado: fuera[sl.fam] ? SECTORES[secFam[sl.fam]] : '', nuevo: cuantosHoy[sl.fam] ? 0 : 1, mueve: sl.hoy[sl.fam] ? 0 : 1, frentes: q[sl.fam] }; });
+      sl.cel.forEach(function (c) { res[c.k] = { cods: u.cods, f: u.f || ('Código ' + u.cods[0]), cl: u.cl || 'C', tipo: 'cancha', sec: sl.sec, prestado: fuera[sl.fam] ? SECTORES[secFam[sl.fam]] : '', lanz: u.lanz ? 1 : 0, nuevo: cuantosHoy[sl.fam] ? 0 : 1, mueve: sl.hoy[sl.fam] ? 0 : 1, frentes: q[sl.fam] }; });
       canchas[sl.g].peso += (u.w || 0) / Math.max(1, q[sl.fam]);
     });
-    planInfo = { anulados: anulados, activos: Object.keys(activos).length, conFrente: Object.keys(activos).length - sinLugar.length - sinSector.length, nuevos: nuevos,
+    planInfo = { lanz: nLanz, anulados: anulados, activos: Object.keys(activos).length, conFrente: Object.keys(activos).length - sinLugar.length - sinSector.length, nuevos: nuevos,
       sinLugar: sinLugar.concat(sinSector).map(function (fk) { return famInfo[fk].f || famInfo[fk].cods[0]; }), frentes: slots.length,
       porSector: Object.keys(porSec).map(function (sc) { return { sec: sc, frentes: porSec[sc].length, libres: porSec[sc].filter(function (sl) { return !sl.fam; }).length }; }) };
     // puntos de reposición: punta derecha de cada cancha, pesada por lo que se pickea ahí
@@ -697,7 +704,7 @@
       if (frs.length) h += '<div class="tarj" style="border-left:4px solid ' + FRES.bloq + '"><h3>Frescura</h3>' + frs.map(function (x) { return '<p><b>' + esc(x.i.s) + '</b> × ' + x.i.p + ' ' + fresChip(x.f) + '<br><span class="sub">' + esc(fresTxt(x.f)) + '</span></p>'; }).join('') +
         '<div class="fila-btn"><button type="button" class="btn prim chico" id="p-fres">Imprimir planilla SKU frescura</button></div></div>';
       if (abcProd && b.tipo === 'cancha') { var sg = (planVista || plan() || {})[sel];
-        h += '<div class="tarj"><h3>Sugerencia para esta posición</h3><p>Hoy: <b>' + esc((p.it || []).map(function (i) { return i.s; }).join(' / ') || 'vacía') + '</b><br>Va: <b>' + esc(sg ? codPlan(sel, sg) + ' · ' + (descSku(codPlan(sel, sg)) || sg.f) : 'sin sugerencia') + '</b>' + (sg ? ' (clase ' + esc(sg.cl) + ')' : '') + (sg && sg.prestado ? '<br><span style="color:#FFB35C">Es de ' + esc(sg.prestado) + ', pero ahí no entra: queda acá, lo más cerca posible.</span>' : '') + '</p>' +
+        h += '<div class="tarj"><h3>Sugerencia para esta posición</h3><p>Hoy: <b>' + esc((p.it || []).map(function (i) { return i.s; }).join(' / ') || 'vacía') + '</b><br>Va: <b>' + esc(sg ? codPlan(sel, sg) + ' · ' + (descSku(codPlan(sel, sg)) || sg.f) : 'sin sugerencia') + '</b>' + (sg ? ' (clase ' + esc(sg.cl) + ')' : '') + (sg && sg.lanz ? '<br><b style="color:#2ECC71">Lanzamiento: va primero en su sector.</b>' : '') + (sg && sg.prestado ? '<br><span style="color:#FFB35C">Es de ' + esc(sg.prestado) + ', pero ahí no entra: queda acá, lo más cerca posible.</span>' : '') + '</p>' +
           '<p class="nota">Sector: <b>' + esc(SECTORES[sectorDe(b.id, esFondo(b) ? 0 : +sel.split('|')[1].split('-')[0])] || 'sin sector') + '</b>. ' + (b.tipo === 'cancha' ? 'Dentro del sector se arma por ABC: los que más se pickean, en los frentes más cerca de la reposición y con más frentes. "Hoy" es lo cargado hoy; "Va" es lo que pide el plan (igual que "SKU sugerido" en el CSV).' : 'Lugares por familia según el % de pallets que mueve; los más rápidos, en las posiciones con menos recorrido desde el alero y hacia las canchas.') + '</p></div>'; }
     } else {
       if (cfg.color === 'fres') { var fl = fresLista(); h += '<div class="tarj"><h2>Frescura</h2><p>' + (fl.length ? '<b>' + fl.length + '</b> posiciones con pallets bloqueados o con bloqueo en ≤ ' + (+cfg.fres || 30) + ' días. Tocá una en rojo o ámbar para imprimir su planilla.' : 'No hay pallets con problema de frescura con ese margen.') + '</p>' +
@@ -789,6 +796,28 @@
     sel = k; var b = layout.bloques[k.split('|')[0]], fc = k.split('|')[1].split('-');
     var mc = U.centro(b, +fc[0], +fc[1]); mapa.setView(aLL(mc.x, mc.y), Math.max(mapa.getZoom(), 21));
     panel(); restilar();
+  }
+  // LANZAMIENTOS / INNOVACIONES (deposito/lanzamientos/{cod} = { hasta, u, t }): mientras estén vigentes van PRIMERO
+  // en su sector (clase A, frentes más al este), aunque todavía no tengan historia en el ABC.
+  var lanz = leer('ldDepLanz', {});
+  function lanzVigente(s) { var x = lanz[String(s)]; return !!(x && (!x.hasta || x.hasta >= DIA)); }
+  function guardarLanz(cod, x) { if (x) lanz[cod] = x; else delete lanz[cod]; guardar('ldDepLanz', lanz); var o = {}; o[cod] = x || null; subir('patch', 'deposito/lanzamientos', o); }
+  // HEREDAR: un código nuevo (sin historia en el ABC) que es el mismo producto que otro que sí está (mismo calibre,
+  // mismas palabras de la descripción) toma la familia de ese otro: misma clase y va pegado a él.
+  var tokDesc = function (d) { return String(d || '').toUpperCase().replace(/[^A-Z0-9ÁÉÍÓÚÑ.,]+/g, ' ').split(' ').filter(function (w) { return w && !/^(X\d*|DE|LA|EL|Y|CC|ML|NF|NVA|NUEVA|NUEVO|PROMO|PACK|ED|EDICION|ANULADO)$/.test(w); }); };
+  var heredado = {};
+  function familiaHeredada(s) {
+    s = String(s); if (s in heredado) return heredado[s];
+    var d = (skus[s] && skus[s].d) || (vigentes && vigentes.cods && vigentes.cods[s] && vigentes.cods[s][0]) || '';
+    var t = tokDesc(d), nums = t.filter(function (w) { return /^\d/.test(w); }).sort().join(','), mejor = null;
+    if (t.length >= 2 && abcProd) Object.keys(abcProd.articulos).forEach(function (c) {
+      var a = abcProd.articulos[c]; if (!a.f || !a.p) return;
+      var t2 = tokDesc((skus[c] && skus[c].d) || ''); if (!t2.length) return;
+      if (t2.filter(function (w) { return /^\d/.test(w); }).sort().join(',') !== nums) return;
+      var inter = t.filter(function (w) { return t2.indexOf(w) >= 0; }).length, uni = t.length + t2.length - inter, sc = inter / uni;
+      if (sc >= 0.6 && (!mejor || sc > mejor.sc)) mejor = { sc: sc, f: a.f, cod: c };
+    });
+    heredado[s] = mejor; return mejor;
   }
   function anuladoChess(s) { if (vigentes && vigentes.cods) return !vigentes.cods[String(+s || s)]; var x = skus[String(s)]; return !!(x && x.a); }
   function descSku(s) {
@@ -1023,7 +1052,7 @@
       Object.keys(r.grupos).sort().map(function (g) { return fila(g, r.grupos[g]); }).join('') + fila('Total', t).replace('<tr>', '<tr style="font-weight:700">') + '</tbody></table></div></div>' +
       '<div class="caja-b"><div class="herr"><h2 style="margin:0;flex:1">Productos fuera de su zona</h2><button type="button" class="btn sec chico" id="a-plan">Plan sugerido (CSV)</button>' + (puede('layout') ? '<button type="button" class="btn sec chico" id="a-cat">Proponer categorías de las canchas</button>' + (leer('ldDepCatAntes', null) ? '<button type="button" class="btn sec chico" id="a-cat-x">Volver a las categorías anteriores</button>' : '') + '<button type="button" class="btn prim chico" id="a-fijar">Fijar posiciones de las canchas</button>' : '') + '<button type="button" class="btn sec chico" id="a-csv">Descargar (CSV para Excel)</button></div>' +
       (function () { var pl = plan(), i = planInfo; if (!pl || !i) return ''; return '<div class="cifras"><div class="cifra"><b>' + i.activos + '</b><span>productos activos (venta de picking o stock)</span></div><div class="cifra"><b>' + i.conFrente + '</b><span>con frente en las canchas según el plan</span></div><div class="cifra"><b>' + i.nuevos + '</b><span>hoy sin frente, el plan les da uno</span></div><div class="cifra"><b>' + i.frentes + '</b><span>frentes de picking en total</span></div></div>' +
-        '<p class="nota">' + (i.anulados ? 'Quedaron afuera ' + i.anulados + ' productos anulados en Chess. ' : '') + (vigentes ? 'Anulados según Chess, actualizado ' + esc(String(vigentes.generado).replace('T', ' ').slice(0, 16)) + ' (' + vigentes.n + ' artículos vigentes).' : 'Anulados según la lista de SKUs cargada (todavía no llegó la lista diaria de Chess).') + '</p>' + (i.porSector ? '<p class="nota">Frentes por sector: ' + i.porSector.map(function (x) { return '<b>' + esc(SECTORES[x.sec] || x.sec) + '</b> ' + x.frentes; }).join(' · ') + '</p>' : '') + (i.sinLugar.length ? '<p class="nota" style="color:#FFB35C"><b>No entran ' + i.sinLugar.length + ' productos</b> (faltan frentes): ' + esc(i.sinLugar.slice(0, 12).join(' / ')) + (i.sinLugar.length > 12 ? '…' : '') + '</p>' : '<p class="nota">Todos los productos activos tienen su frente. Dentro de cada sector se ordenan por ABC y los frentes que sobran se reparten por volumen de picking (los A primero). Los que no entran en su sector quedan en el sector con lugar más cercano.</p>'); })() +
+        '<p class="nota">' + (i.lanz ? i.lanz + ' lanzamiento(s) vigente(s) van primero en su sector. ' : '') + (i.anulados ? 'Quedaron afuera ' + i.anulados + ' productos anulados en Chess. ' : '') + (vigentes ? 'Anulados según Chess, actualizado ' + esc(String(vigentes.generado).replace('T', ' ').slice(0, 16)) + ' (' + vigentes.n + ' artículos vigentes).' : 'Anulados según la lista de SKUs cargada (todavía no llegó la lista diaria de Chess).') + '</p>' + (i.porSector ? '<p class="nota">Frentes por sector: ' + i.porSector.map(function (x) { return '<b>' + esc(SECTORES[x.sec] || x.sec) + '</b> ' + x.frentes; }).join(' · ') + '</p>' : '') + (i.sinLugar.length ? '<p class="nota" style="color:#FFB35C"><b>No entran ' + i.sinLugar.length + ' productos</b> (faltan frentes): ' + esc(i.sinLugar.slice(0, 12).join(' / ')) + (i.sinLugar.length > 12 ? '…' : '') + '</p>' : '<p class="nota">Todos los productos activos tienen su frente. Dentro de cada sector se ordenan por ABC y los frentes que sobran se reparten por volumen de picking (los A primero). Los que no entran en su sector quedan en el sector con lugar más cercano.</p>'); })() +
       '<p class="nota">Clase del producto: en canchas, la de picking (bultos, ' + esc((abcProd.periodos && abcProd.periodos.picking || []).length || 3) + ' meses); en pallets en piso, la de estibas (pallets, ' + esc((abcProd.periodos && abcProd.periodos.estibas || []).length || 6) + ' meses). Un código sin movimiento cuenta como C. Tocá la ubicación para verla en el mapa.</p>' +
       '<div class="tabla-caja"><table><thead><tr><th>Ubicación</th><th>Zona</th><th>SKU</th><th>Descripción</th><th>Clase</th><th>Qué hacer</th><th>Lugar sugerido</th></tr></thead><tbody>' +
       (r.mal.length ? r.mal.map(function (m) { return m.its.filter(function (i) { return i.cl !== m.zona; }).map(function (i) {
@@ -1634,6 +1663,7 @@
       '<div class="herr">' + (puede('skus') ? '<label class="btn prim chico">Subir exportación de Chess<input type="file" id="s-arch" accept=".xlsx,.xls,.csv,.txt" hidden></label>' : '') +
       '<input class="inp" id="s-busca" placeholder="Buscar código o descripción"><span class="sub">' + ks.length + ' artículos (' + ks.filter(function (k) { return !skus[k].a; }).length + ' activos)</span></div>' +
       '<div class="tabla-caja"><table><thead><tr><th>Código</th><th>Descripción</th><th class="n">Bultos por pallet</th><th>Estado</th></tr></thead><tbody id="s-tabla"></tbody></table></div></div>' +
+      cardLanz() +
       '<div class="caja-b"><h2>Maestro de estibas (frente de estiba)</h2><p class="nota">Subí el Excel del frente de estiba (el que tiene la hoja "Maestro sku"). Se toman bultos por pallet, apilabilidad, pisos, bultos por piso, peso, vida útil, días de bloqueo y las condiciones específicas. Se usa para imprimir los frentes con QR y en el celular (bloqueo y FEFO).</p>' +
       '<p class="nota">' + (maestro ? 'Cargado: <b>' + Object.keys(maestro.sku || {}).length + ' SKUs</b> · ' + esc(maestro.archivo || '') + ' · ' + esc(new Date(maestro.cargado).toLocaleString('es-AR')) : 'Todavía no se cargó.') + '</p>' +
       (puede('skus') ? '<label class="btn prim chico">Subir Excel del frente de estiba<input type="file" id="s-maestro" accept=".xls,.xlsx,.xlsm" hidden></label>' : '') + '</div>' + cardMaestro() + datalist() + '</div>';
@@ -1648,7 +1678,32 @@
     document.getElementById('s-busca').oninput = function (e) { pintar(e.target.value); };
     var arch = document.getElementById('s-arch'); if (arch) arch.onchange = function (e) { var f = e.target.files[0]; if (f) importarSkus(f); };
     var am = document.getElementById('s-maestro'); if (am) am.onchange = function (e) { var f = e.target.files[0]; if (f) importarMaestro(f); };
-    enlazarMaestro();
+    enlazarMaestro(); enlazarLanz();
+  }
+  // productos nuevos: con stock o en una cancha, sin historia en el ABC y no anulados en Chess
+  function nuevosSinAbc() {
+    var r = {};
+    Object.keys(pos).forEach(function (k) { (pos[k] && pos[k].it || []).forEach(function (i) { var s = String(i.s || ''); if (!s || datoAbc(s) || anuladoChess(s)) return; r[s] = (r[s] || 0) + (+i.p || 0); }); });
+    return Object.keys(r).map(function (s) { return { s: s, p: r[s], h: familiaHeredada(s) }; }).sort(function (a, b) { return b.p - a.p; });
+  }
+  function cardLanz() {
+    var hoy = new Date(DIA + 'T12:00:00'); hoy.setDate(hoy.getDate() + 90); var def = hoy.toISOString().slice(0, 10);
+    var L = Object.keys(lanz).sort(function (a, b) { return (lanz[b].hasta || '') < (lanz[a].hasta || '') ? -1 : 1; }), nv = nuevosSinAbc();
+    return '<div class="caja-b"><h2>Lanzamientos e innovaciones</h2>' +
+      '<p class="nota">Un producto marcado como lanzamiento va <b>primero en su sector</b> (como A, en los frentes más cerca de la reposición) hasta la fecha que elijas, aunque todavía no tenga ventas en el ABC. Cuando vence, manda el ABC real. Los códigos nuevos que son el mismo producto que otro que ya está en el ABC (mismo calibre y descripción) <b>heredan</b> su clase y van pegados a él solos.</p>' +
+      (puede('skus') ? '<div class="herr"><input class="inp" id="l-cod" placeholder="Código del lanzamiento" list="dl-skus" style="max-width:220px"><label class="sub">Hasta <input class="inp" type="date" id="l-hasta" value="' + def + '" style="max-width:170px"></label><button type="button" class="btn prim chico" id="l-ok">Marcar lanzamiento</button></div>' : '') +
+      (L.length ? '<div class="tabla-caja"><table><thead><tr><th>Código</th><th>Descripción</th><th>Hasta</th><th>Estado</th><th></th></tr></thead><tbody>' + L.map(function (c) { var v = lanzVigente(c); return '<tr><td>' + esc(c) + '</td><td>' + esc(descSku(c)) + '</td><td>' + esc(lanz[c].hasta ? fdia(lanz[c].hasta) : '–') + '</td><td>' + (v ? '<b style="color:#2ECC71">Vigente: va primero</b>' : 'Vencido: manda el ABC') + '</td><td>' + (puede('skus') ? '<button type="button" class="btn sec chico" data-lq="' + esc(c) + '">Quitar</button>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div>' : '<p class="sub">Todavía no hay lanzamientos marcados.</p>') +
+      '<h3 style="margin-top:14px">Productos nuevos sin historia en el ABC (' + nv.length + ')</h3><p class="nota">Tienen stock hoy pero no tienen ventas en los meses del ABC. Sin marcar, van como C (o con su familia si heredan).</p>' +
+      (nv.length ? '<div class="tabla-caja"><table><thead><tr><th>Código</th><th>Descripción</th><th class="n">Pallets</th><th>Cómo entra al plan</th><th></th></tr></thead><tbody>' + nv.slice(0, 60).map(function (x) {
+        return '<tr><td>' + esc(x.s) + '</td><td>' + esc(descSku(x.s)) + '</td><td class="n">' + x.p + '</td><td>' + (lanzVigente(x.s) ? '<b>Lanzamiento: primero</b>' : x.h ? 'Hereda de ' + esc(x.h.cod) + ' (' + esc(descSku(x.h.cod)).slice(0, 40) + ')' : 'Como C') + '</td><td>' + (puede('skus') && !lanz[x.s] ? '<button type="button" class="btn sec chico" data-lm="' + esc(x.s) + '">Marcar lanzamiento</button>' : '') + '</td></tr>';
+      }).join('') + '</tbody></table></div>' : '<p class="sub">No hay productos nuevos con stock.</p>') + '</div>';
+  }
+  function enlazarLanz() {
+    var hasta = function () { var h = document.getElementById('l-hasta'); return h && h.value ? h.value : ''; };
+    var marcar = function (c) { c = String(c || '').trim(); if (!c) return aviso('Poné el código.'); guardarLanz(c, { hasta: hasta(), t: Date.now(), u: yo && yo.nombre ? yo.nombre : '' }); aviso('Lanzamiento marcado: ' + c + ' va primero en su sector hasta el ' + fdia(hasta()) + '. Revisá el Plan sugerido.'); vistaSkus(); };
+    var ok = document.getElementById('l-ok'); if (ok) ok.onclick = function () { marcar(document.getElementById('l-cod').value); };
+    document.querySelectorAll('[data-lm]').forEach(function (b) { b.onclick = function () { marcar(b.dataset.lm); }; });
+    document.querySelectorAll('[data-lq]').forEach(function (b) { b.onclick = function () { guardarLanz(b.dataset.lq, null); vistaSkus(); }; });
   }
   function importarSkus(f) {
     var hecho = function (filas) {
@@ -1741,6 +1796,7 @@
       }
     }, falla));
     fb.get('deposito/maestro').then(function (v) { if (v && v.sku) { maestro = v; guardar('ldDepMaestro', maestro); if (vista === 'recepcion') vistaRecepcion(); } else if (maestro) subir('put', 'deposito/maestro', maestro); }).catch(function () {});
+    fb.get('deposito/lanzamientos').then(function (v) { if (v) { lanz = v; guardar('ldDepLanz', lanz); if (vista === 'skus') vistaSkus(); if (cfg.color === 'sug') restilar(); } else if (Object.keys(lanz).length) subir('put', 'deposito/lanzamientos', lanz); }).catch(function () {});
     fb.get('deposito/asig').then(function (v) { var a = {}; Object.keys(v || {}).forEach(function (k) { a[k.replace('~', '|')] = v[k]; }); asigOf = a; guardar('ldDepAsigWeb', asigOf); if (cfg.color === 'sug') restilar(); }).catch(function () {});
     fb.get('deposito/skus').then(function (v) { if (v && Object.keys(v).length) { skus = v; guardar('ldDepSkus', skus); if (vista === 'skus') vistaSkus(); panel(); } else if (Object.keys(skus).length) subir('put', 'deposito/skus', skus); }).catch(function () {});
     fb.get('deposito/resumen').then(function (v) { if (v) { Object.assign(resumenes, v); guardar('ldDepResumen', resumenes); if (vista === 'ocupacion') vistaOcupacion(); } }).catch(function () {});
