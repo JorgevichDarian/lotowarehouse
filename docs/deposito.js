@@ -430,14 +430,13 @@
     ids.forEach(function (id) { var b = layout.bloques[id]; celdas(b).forEach(function (c) { var m = U.centro(b, c.f, c.c), sc = SECTORES[sectorDe(id, esFondo(b) ? 0 : c.f)] || 'Otros'; (grupos[sc] = grupos[sc] || []).push({ id: id, c: c, x: m.x, cl: pl[c.k] ? pl[c.k].cl || 'C' : '' }); }); });
     Object.keys(grupos).sort().forEach(function (gn) {
       var L = grupos[gn], n = { A: 0, B: 0, C: 0 };
-      L.forEach(function (x) { if (x.cl === 'A' || x.cl === 'B') n[x.cl]++; });
-      L.sort(function (p, q) { return q.x - p.x || p.c.f - q.c.f; });
+      // la categoría de cada frente = la clase del producto que el plan pone ahí (así la adherencia queda alineada al plan)
       var cuenta = { A: 0, B: 0, C: 0 };
-      L.forEach(function (x, i) { var cat = i < n.A ? 'A' : i < n.A + n.B ? 'B' : 'C'; (nueva[x.id] = nueva[x.id] || {})[x.c.f + '-' + x.c.c] = cat; cuenta[cat]++; });
+      L.forEach(function (x) { var cat = x.cl === 'A' || x.cl === 'B' ? x.cl : 'C'; (nueva[x.id] = nueva[x.id] || {})[x.c.f + '-' + x.c.c] = cat; cuenta[cat]++; });
       resumen.push(gn + ': ' + cuenta.A + ' A · ' + cuenta.B + ' B · ' + cuenta.C + ' C');
     });
     ids.forEach(function (id) { layout.bloques[id].abc = antes[id]; });
-    if (!confirm('Categorías propuestas para los frentes de las canchas (A = los más cerca de la reposición, en la cantidad que necesitan los productos A):\n\n' + resumen.join('\n') + '\n\nSe reemplazan las categorías actuales de las canchas. Podés volver atrás con "Volver a las categorías anteriores". ¿Aplicar?')) return;
+    if (!confirm('Categorías propuestas para los frentes de las canchas (cada frente toma la clase A/B/C del producto que le asigna el plan):\n\n' + resumen.join('\n') + '\n\nSe reemplazan las categorías actuales de las canchas. Podés volver atrás con "Volver a las categorías anteriores". ¿Aplicar?')) return;
     guardar('ldDepCatAntes', antes);
     ids.forEach(function (id) { layout.bloques[id].abc = nueva[id] || {}; });
     guardarLayout(); if (typeof dibujar === 'function' && mapa) dibujar();
