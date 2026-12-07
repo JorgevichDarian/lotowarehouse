@@ -306,7 +306,7 @@
         .sort(function (p, r) { return famInfo[p].r - famInfo[r].r || (famInfo[r].w || 0) - (famInfo[p].w || 0) || (cuantosHoy[r] || 0) - (cuantosHoy[p] || 0); });
       if (fams.length > S.length) { fams.slice(S.length).forEach(function (fk) { sinLugar.push(fk); }); fams = fams.slice(0, S.length); }
       fams.forEach(function (fk) { q[fk] = 1; });
-      var sobra = S.length - fams.length, tope = Math.max(2, Math.floor(S.length / 2));
+      var sobra = S.length - fams.length, tope = Math.max(2, Math.ceil(S.length / 4));
       [['A'], ['A', 'B', 'C']].forEach(function (cls) {
         var cand = fams.filter(function (fk) { return cls.indexOf(famInfo[fk].cl || 'C') >= 0 && famInfo[fk].w > 0; });
         while (sobra > 0 && cand.length) {
@@ -314,8 +314,13 @@
           if (!m) break; q[m]++; sobra--;
         }
       });
-      var bx = {}; S.forEach(function (sl) { var t = bx[sl.bl] || (bx[sl.bl] = { s: 0, n: 0 }); t.s += sl.x; t.n++; });
-      var ord = S.slice().sort(function (p, r) { return bx[r.bl].s / bx[r.bl].n - bx[p.bl].s / bx[p.bl].n || (p.bl < r.bl ? -1 : p.bl > r.bl ? 1 : 0) || p.f - r.f || r.x - p.x; });
+      // mejores frentes: 1) la categoría original de la planilla (A/B/C que marcaron en el depósito), 2) la fila donde hoy
+      // están los productos que más se pickean, 3) de derecha a izquierda. Así los más vendidos quedan donde ya se pickea mejor.
+      var catO = function (sl) { var sb = SEM.bloques && SEM.bloques[sl.bl], m = 3; sl.cel.forEach(function (c) { var v = sb && sb.abc ? sb.abc[c.f + '-' + c.c] : ''; if (v in orden && orden[v] < m) m = orden[v]; }); return m; };
+      var wHoy = function (sl) { var m = 0; Object.keys(sl.hoy).forEach(function (fk) { m = Math.max(m, famInfo[fk].w || 0); }); return m; };
+      var gw = {}; S.forEach(function (sl) { var k = sl.bl + '|' + sl.f, t = gw[k] || (gw[k] = { s: 0, n: 0 }); t.s += wHoy(sl); t.n++; sl.co = catO(sl); });
+      var pg = function (sl) { var t = gw[sl.bl + '|' + sl.f]; return t.s / t.n; };
+      var ord = S.slice().sort(function (p, r) { return p.co - r.co || pg(r) - pg(p) || (p.bl < r.bl ? -1 : p.bl > r.bl ? 1 : 0) || p.f - r.f || r.x - p.x; });
       var i = 0;
       fams.forEach(function (fk) { for (var n = 0; n < q[fk] && i < ord.length; n++, i++) ord[i].fam = fk; if (!cuantosHoy[fk]) nuevos++; });
     });
