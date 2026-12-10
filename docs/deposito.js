@@ -397,42 +397,66 @@
     planInfo = { lanz: nLanz, anulados: anulados, activos: Object.keys(activos).length, conFrente: Object.keys(activos).length - sinLugar.length - sinSector.length, nuevos: nuevos,
       sinLugar: sinLugar.concat(sinSector).map(function (fk) { return famInfo[fk].f || famInfo[fk].cods[0]; }), frentes: slots.length,
       porSector: Object.keys(porSec).map(function (sc) { return { sec: sc, frentes: porSec[sc].length, libres: porSec[sc].filter(function (sl) { return !sl.fam; }).length }; }) };
-    // puntos de reposición: punta derecha de cada cancha, pesada por lo que se pickea ahí
+    // ALMACÉN (zonas de pallets en piso), rearmado completo por ABC de estibas (pallets, 6 meses cerrados).
+    // Recorrido real del autoelevador (07/12/2026): el camión descarga en el alero; entre naves hay solo 2 pasos:
+    //   P1 = entre Litro tipo C y Alero litro tipo A (alero ↔ nave de pallets)
+    //   P2 = entre Zona 15 PP / Zona 36 PP y Línea superior (nave de pallets ↔ nave de picking)
+    // Costo de un lugar = ingreso (muelle → lugar) + reposición (lugar → punta este de cada cancha, pesada por lo que se pickea).
+    var bc = function (id) { var b = layout.bloques[id]; if (!b) return null; return U.centro(b, (b.filas - 1) / 2, (b.cols - 1) / 2); };
+    var med = function (p, q) { return p && q ? { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 } : (p || q); };
+    var P1 = med(bc('AL-LC'), bc('AL-LA')) || { x: 30, y: -4 };
+    var c15 = bc('PP15'), c36 = bc('PP36'), cls = bc('L-SUP');
+    var P2 = c15 && c36 && cls ? { x: (Math.min(c15.x, c36.x) + cls.x + 9) / 2, y: (c15.y + c36.y + cls.y) / 3 } : { x: 50, y: 22 };
+    var man = function (p, q) { return Math.abs(p.x - q.x) + Math.abs(p.y - q.y); };
     var rep = Object.keys(canchas).map(function (gn) { var g = canchas[gn]; return { x: g.xmax, y: g.ys / Math.max(1, g.n), w: g.peso || 1 }; });
     var wTot = rep.reduce(function (t, r) { return t + r.w; }, 0) || 1;
-    var lugares = [];
+    var aCanchas = function (p) { return rep.reduce(function (t, r) { return t + man(p, r) * r.w / wTot; }, 0); };
+    var desdeP2 = aCanchas(P2);
+    var lugares = [], zonaInfo = {};
     Object.keys(layout.bloques).forEach(function (id) {
       var b = layout.bloques[id]; if (b.tipo === 'cancha') return;
+      var enAlero = /^AL-L[AB]$|^AL-PL$/.test(id);   // alero: fuera de la nave de pallets (litro A/B y pulmón de latas)
       celdas(b).forEach(function (c) {
-        var m = centro(b, c), d = Math.abs(m.x - MUELLE.x) + Math.abs(m.y - MUELLE.y);
-        rep.forEach(function (r) { d += (Math.abs(m.x - r.x) + Math.abs(m.y - r.y)) * r.w / wTot; });
+        var m = centro(b, c), d;
+        if (enAlero) d = man(MUELLE, m) + man(m, P1) + man(P1, P2) + desdeP2;
+        else d = man(MUELLE, P1) + man(P1, m) + man(m, P2) + desdeP2;
         lugares.push({ k: c.k, d: d, uso: b.uso || '', bl: id, f: c.f, c: c.c });
       });
     });
     lugares.sort(function (p, q) { return p.d - q.d; });
     var fams = {};
     Object.keys(abcProd.articulos).forEach(function (cod) {
-      var a = abcProd.articulos[cod]; if (!a.e) return;
-      var f = fams[a.f] || (fams[a.f] = { f: a.f, cods: [], cl: a.e, r: a.er || 1e9, w: a.ew || 0, uso: usoDe(a.f) });
+      var a = abcProd.articulos[cod]; if (!a.e || anuladoChess(cod)) return;
+      if (/^(HELADERA|HEL |GORRA|SILLA|SOMBRILLA|RACK|BANDEJA|TARIMA|PILON|BAJO COOLER|STA |CHAPADUR)/.test(a.f || '')) return;
+      var F = String(a.f || '').toUpperCase(), tl = /LATA/.test(F) ? (/\b710\b/.test(F) ? 'laton' : 'lata') : '';
+      var f = fams[a.f] || (fams[a.f] = { f: a.f, cods: [], cl: a.e, r: a.er || 1e9, w: a.ew || 0, uso: usoDe(a.f), tl: tl });
       f.cods.push(cod);
     });
     var lista = Object.keys(fams).map(function (k) { return fams[k]; }).sort(function (p, q) { return p.r - q.r; });
-    var N = lugares.length, wSum = lista.reduce(function (t, f) { return t + f.w; }, 0) || 1, usados = 0;
+    var N = lugares.length, wSum = lista.reduce(function (t, f) { return t + f.w; }, 0) || 1;
     lista.forEach(function (f) { f.q = Math.max(1, Math.round(f.w / wSum * N)); });
     var tot = function () { return lista.reduce(function (t, f) { return t + f.q; }, 0); };
     while (tot() > N) { var mx = lista.reduce(function (m, f) { return f.q > m.q ? f : m; }, lista[0]); if (mx.q <= 1) break; mx.q--; }
-    var libre = lugares.slice(), ok = function (l, f) { return f.uso === 'litro' ? l.uso === 'litro' : !l.uso || l.uso === f.uso; };
-    // cada familia toma un lugar semilla (el de menos recorrido que le corresponde) y se completa en el mismo
-    // bloque, primero la misma columna de adelante hacia atrás y después las columnas de al lado: queda todo junto
+    // latas y latones nunca en la misma zona (se confunden a simple vista): la zona queda "de latas" o "de latones"
+    var tipoZona = {};
+    var libre = lugares.slice(), ok = function (l, f) {
+      if (f.uso === 'litro' ? l.uso !== 'litro' : l.uso && l.uso !== f.uso) return false;
+      if (f.tl && tipoZona[l.bl] && tipoZona[l.bl] !== f.tl) return false;
+      if (!f.tl && tipoZona[l.bl] && l.uso !== 'lata') { /* una zona de latas/latones puede compartir con otros productos */ }
+      return true;
+    };
     lista.forEach(function (f) {
       var n = 0;
       while (n < f.q) {
         var semilla = libre.filter(function (l) { return ok(l, f); })[0]; if (!semilla) break;
         var grupo = libre.filter(function (l) { return l.bl === semilla.bl && ok(l, f); })
           .sort(function (p, q) { return Math.abs(p.c - semilla.c) - Math.abs(q.c - semilla.c) || p.f - q.f; });
-        for (var gi = 0; gi < grupo.length && n < f.q; gi++) { var l = grupo[gi]; res[l.k] = { cods: f.cods.slice(0, 3), f: f.f, cl: f.cl, tipo: 'alm', d: l.d }; libre.splice(libre.indexOf(l), 1); n++; usados++; }
+        if (f.tl) tipoZona[semilla.bl] = f.tl;
+        for (var gi = 0; gi < grupo.length && n < f.q; gi++) { var l = grupo[gi]; res[l.k] = { cods: f.cods.slice(0, 3), f: f.f, cl: f.cl, tipo: 'alm', d: l.d, tl: f.tl }; libre.splice(libre.indexOf(l), 1); n++;
+          var z = zonaInfo[l.bl] || (zonaInfo[l.bl] = { A: 0, B: 0, C: 0, d: 0, n: 0, tl: '' }); z[f.cl in z ? f.cl : 'C']++; z.d += l.d; z.n++; if (f.tl) z.tl = f.tl; }
       }
     });
+    if (planInfo) planInfo.zonas = Object.keys(zonaInfo).map(function (id) { var z = zonaInfo[id]; return { id: id, nombre: layout.bloques[id].nombre || id, A: z.A, B: z.B, C: z.C, d: z.d / z.n, tl: z.tl }; }).sort(function (p, q) { return p.d - q.d; });
     return res;
   }
   var planVista = null, planInfo = null, asigOf = leer('ldDepAsigWeb', {}); // asigOf: SKU oficial de cada frente de cancha (deposito/asig)
@@ -549,7 +573,7 @@
     var pal = palDe(k), cap = capDe(b, k), p = pos[k], col, fo;
     var cat = abcDe(k);
     if (cfg.color === 'abc') { col = cat ? ABC[cat] : C.vacia; fo = cat ? (pal ? 0.78 : 0.3) : (pal ? 0.35 : 0.06); }
-    else if (cfg.color === 'sug') { var sg = planVista && planVista[k]; if (sg && sg.tipo !== 'cancha') sg = null; col = sg ? colorSku(sg.f || sg.cods[0]) : C.vacia; fo = sg ? 0.75 : 0.06; }
+    else if (cfg.color === 'sug') { var sg = planVista && planVista[k]; col = sg ? colorSku(sg.f || sg.cods[0]) : C.vacia; fo = sg ? 0.75 : 0.06; }
     else if (cfg.color === 'fres') { var fr = pal ? fresPos(k) : { est: 'sin' }; col = FRES[fr.est] || C.vacia; fo = FRES[fr.est] ? (fr.est === 'ok' ? 0.35 : 0.85) : pal ? 0.25 : 0.06; }
     else if (cfg.color === 'adh') { var ad = adhDe(b, k); col = ADH[ad.est] || C.vacia; fo = ADH[ad.est] ? 0.8 : ad.est === 'sincat' ? 0.3 : 0.06; }
     else if (cfg.color === 'sku' && p && p.it && p.it.length && p.it[0].s) { col = colorSku(p.it[0].s); fo = 0.75; }
@@ -595,7 +619,7 @@
       }
       if (z < 21) return;
       celdas(b).forEach(function (x) {
-        var p = pos[x.k], sg = cfg.color === 'sug' && planVista && planVista[x.k] && planVista[x.k].tipo === 'cancha' ? planVista[x.k] : null;
+        var p = pos[x.k], sg = cfg.color === 'sug' && planVista ? planVista[x.k] : null;
         if (!sg && (cfg.color === 'sug' || !p || !p.it || !p.it.length)) return;
         var mc = U.centro(b, x.f, x.c), ll = aLL(mc.x, mc.y);
         if (!bnd.contains(ll)) return;
@@ -710,9 +734,9 @@
       var frs = (p.it || []).map(function (i, n) { return { k: sel, n: n, i: i, f: fresDe(i) }; }).filter(function (x) { return +x.i.p && (x.f.est === 'bloq' || x.f.est === 'riesgo'); });
       if (frs.length) h += '<div class="tarj" style="border-left:4px solid ' + FRES.bloq + '"><h3>Frescura</h3>' + frs.map(function (x) { return '<p><b>' + esc(x.i.s) + '</b> × ' + x.i.p + ' ' + fresChip(x.f) + '<br><span class="sub">' + esc(fresTxt(x.f)) + '</span></p>'; }).join('') +
         '<div class="fila-btn"><button type="button" class="btn prim chico" id="p-fres">Imprimir planilla SKU frescura</button></div></div>';
-      if (abcProd && b.tipo === 'cancha') { var sg = (planVista || plan() || {})[sel];
+      if (abcProd) { var sg = (planVista || plan() || {})[sel];
         h += '<div class="tarj"><h3>Sugerencia para esta posición</h3><p>Hoy: <b>' + esc((p.it || []).map(function (i) { return i.s; }).join(' / ') || 'vacía') + '</b><br>Va: <b>' + esc(sg ? codPlan(sel, sg) + ' · ' + (descSku(codPlan(sel, sg)) || sg.f) : 'sin sugerencia') + '</b>' + (sg ? ' (clase ' + esc(sg.cl) + ')' : '') + (sg && sg.lanz ? '<br><b style="color:#2ECC71">Lanzamiento: va primero en su sector.</b>' : '') + (sg && sg.prestado ? '<br><span style="color:#FFB35C">Es de ' + esc(sg.prestado) + ', pero ahí no entra: queda acá, lo más cerca posible.</span>' : '') + '</p>' +
-          '<p class="nota">Sector: <b>' + esc(SECTORES[sectorDe(b.id, esFondo(b) ? 0 : +sel.split('|')[1].split('-')[0])] || 'sin sector') + '</b>. ' + (b.tipo === 'cancha' ? 'Dentro del sector se arma por ABC: los que más se pickean, en los frentes más cerca de la reposición y con más frentes. "Hoy" es lo cargado hoy; "Va" es lo que pide el plan (igual que "SKU sugerido" en el CSV).' : 'Lugares por familia según el % de pallets que mueve; los más rápidos, en las posiciones con menos recorrido desde el alero y hacia las canchas.') + '</p></div>'; }
+          '<p class="nota">' + (b.tipo === 'cancha' ? 'Sector: <b>' + esc(SECTORES[sectorDe(b.id, esFondo(b) ? 0 : +sel.split('|')[1].split('-')[0])] || 'sin sector') + '</b>. ' : 'Almacén: ABC por pallets (6 meses). Las zonas con menos recorrido (muelle → paso del alero → zona → paso de Línea superior → canchas) son para los A. ' + (sg && sg.tl ? 'Zona de ' + (sg.tl === 'laton' ? 'latones' : 'latas') + ' (no se mezclan). ' : '')) + (b.tipo === 'cancha' ? 'Dentro del sector se arma por ABC: los que más se pickean, en los frentes más cerca de la reposición y con más frentes. "Hoy" es lo cargado hoy; "Va" es lo que pide el plan (igual que "SKU sugerido" en el CSV).' : 'Lugares por familia según el % de pallets que mueve; los más rápidos, en las posiciones con menos recorrido desde el alero y hacia las canchas.') + '</p></div>'; }
     } else {
       if (cfg.color === 'fres') { var fl = fresLista(); h += '<div class="tarj"><h2>Frescura</h2><p>' + (fl.length ? '<b>' + fl.length + '</b> posiciones con pallets bloqueados o con bloqueo en ≤ ' + (+cfg.fres || 30) + ' días. Tocá una en rojo o ámbar para imprimir su planilla.' : 'No hay pallets con problema de frescura con ese margen.') + '</p>' +
         '<div class="fila-btn"><button type="button" class="btn prim chico" id="p-fres-todas">Ver la lista y elegir cuáles imprimir</button></div></div>'; }
@@ -1088,7 +1112,7 @@
       Object.keys(r.grupos).sort().map(function (g) { return fila(g, r.grupos[g]); }).join('') + fila('Total', t).replace('<tr>', '<tr style="font-weight:700">') + '</tbody></table></div></div>' +
       '<div class="caja-b"><div class="herr"><h2 style="margin:0;flex:1">Productos fuera de su zona</h2><button type="button" class="btn sec chico" id="a-plan">Plan sugerido (CSV)</button>' + (puede('layout') ? '<button type="button" class="btn sec chico" id="a-cat">Proponer categorías de las canchas</button>' + (leer('ldDepCatAntes', null) ? '<button type="button" class="btn sec chico" id="a-cat-x">Volver a las categorías anteriores</button>' : '') + '<button type="button" class="btn prim chico" id="a-fijar">Fijar posiciones de las canchas</button>' : '') + '<button type="button" class="btn sec chico" id="a-csv">Descargar (CSV para Excel)</button></div>' +
       (function () { var pl = plan(), i = planInfo; if (!pl || !i) return ''; return '<div class="cifras"><div class="cifra"><b>' + i.activos + '</b><span>productos activos (venta de picking o stock)</span></div><div class="cifra"><b>' + i.conFrente + '</b><span>con frente en las canchas según el plan</span></div><div class="cifra"><b>' + i.nuevos + '</b><span>hoy sin frente, el plan les da uno</span></div><div class="cifra"><b>' + i.frentes + '</b><span>frentes de picking en total</span></div></div>' +
-        '<p class="nota">' + (i.lanz ? i.lanz + ' lanzamiento(s) vigente(s) van primero en su sector. ' : '') + (i.anulados ? 'Quedaron afuera ' + i.anulados + ' productos anulados en Chess. ' : '') + (vigentes ? 'Anulados según Chess, actualizado ' + esc(String(vigentes.generado).replace('T', ' ').slice(0, 16)) + ' (' + vigentes.n + ' artículos vigentes).' : 'Anulados según la lista de SKUs cargada (todavía no llegó la lista diaria de Chess).') + '</p>' + (i.porSector ? '<p class="nota">Frentes por sector: ' + i.porSector.map(function (x) { return '<b>' + esc(SECTORES[x.sec] || x.sec) + '</b> ' + x.frentes; }).join(' · ') + '</p>' : '') + (i.sinLugar.length ? '<p class="nota" style="color:#FFB35C"><b>No entran ' + i.sinLugar.length + ' productos</b> (faltan frentes): ' + esc(i.sinLugar.slice(0, 12).join(' / ')) + (i.sinLugar.length > 12 ? '…' : '') + '</p>' : '<p class="nota">Todos los productos activos tienen su frente. Dentro de cada sector se ordenan por ABC y los frentes que sobran se reparten por volumen de picking (los A primero). Los que no entran en su sector quedan en el sector con lugar más cercano.</p>'); })() +
+        '<p class="nota">' + (i.lanz ? i.lanz + ' lanzamiento(s) vigente(s) van primero en su sector. ' : '') + (i.anulados ? 'Quedaron afuera ' + i.anulados + ' productos anulados en Chess. ' : '') + (vigentes ? 'Anulados según Chess, actualizado ' + esc(String(vigentes.generado).replace('T', ' ').slice(0, 16)) + ' (' + vigentes.n + ' artículos vigentes).' : 'Anulados según la lista de SKUs cargada (todavía no llegó la lista diaria de Chess).') + '</p>' + (i.zonas && i.zonas.length ? '<details style="margin:8px 0"><summary><b>Almacén: qué va en cada zona</b> (de menos a más recorrido)</summary><div class="tabla-caja"><table><thead><tr><th>Zona</th><th class="n">Lugares A</th><th class="n">B</th><th class="n">C</th><th>Latas / latones</th></tr></thead><tbody>' + i.zonas.map(function (z) { return '<tr><td>' + esc(z.nombre) + '</td><td class="n">' + z.A + '</td><td class="n">' + z.B + '</td><td class="n">' + z.C + '</td><td>' + (z.tl === 'laton' ? 'Solo latones' : z.tl === 'lata' ? 'Solo latas' : '') + '</td></tr>'; }).join('') + '</tbody></table></div><p class="nota">Recorrido: el camión descarga en el alero, entra a la nave de pallets por el paso entre Litro tipo C y Alero litro A, y la reposición va a las canchas por el paso entre Zona 15/36 PP y Línea superior. El litro va solo al alero de litro y al Litro tipo C; el pulmón del alero solo latas; latas y latones nunca en la misma zona.</p></details>' : '') + (i.porSector ? '<p class="nota">Frentes por sector: ' + i.porSector.map(function (x) { return '<b>' + esc(SECTORES[x.sec] || x.sec) + '</b> ' + x.frentes; }).join(' · ') + '</p>' : '') + (i.sinLugar.length ? '<p class="nota" style="color:#FFB35C"><b>No entran ' + i.sinLugar.length + ' productos</b> (faltan frentes): ' + esc(i.sinLugar.slice(0, 12).join(' / ')) + (i.sinLugar.length > 12 ? '…' : '') + '</p>' : '<p class="nota">Todos los productos activos tienen su frente. Dentro de cada sector se ordenan por ABC y los frentes que sobran se reparten por volumen de picking (los A primero). Los que no entran en su sector quedan en el sector con lugar más cercano.</p>'); })() +
       '<p class="nota">Clase del producto: en canchas, la de picking (bultos, ' + esc((abcProd.periodos && abcProd.periodos.picking || []).length || 3) + ' meses); en pallets en piso, la de estibas (pallets, ' + esc((abcProd.periodos && abcProd.periodos.estibas || []).length || 6) + ' meses). Un código sin movimiento cuenta como C. Tocá la ubicación para verla en el mapa.</p>' +
       '<div class="tabla-caja"><table><thead><tr><th>Ubicación</th><th>Zona</th><th>SKU</th><th>Descripción</th><th>Clase</th><th>Qué hacer</th><th>Lugar sugerido</th></tr></thead><tbody>' +
       (r.mal.length ? r.mal.map(function (m) { return m.its.filter(function (i) { return i.cl !== m.zona; }).map(function (i) {
@@ -1130,7 +1154,6 @@
     Object.keys(layout.bloques).forEach(function (id) {
       var b = layout.bloques[id];
       celdas(b).forEach(function (c) {
-        if (b.tipo !== 'cancha') return;
         var hoy = (pos[c.k] && pos[c.k].it || []).filter(function (i) { return i.s; }).map(function (i) { return i.s; }), sg = pl[c.k];
         var cambia = sg ? !sg.cods.some(function (x) { return hoy.indexOf(x) >= 0; }) : hoy.length > 0;
         filas.push([DIA, abcProd ? abcProd.mes : '', b.grupo, b.nombre, c.f + 1, c.c + 1, abcDe(c.k), hoy.join(' / '), hoy.map(descSku).join(' / '), sg ? codPlan(c.k, sg) : '', sg ? (descSku(codPlan(c.k, sg)) || sg.f) + (sg.cods.length > 1 ? ' (mismo producto: ' + sg.cods.join(' / ') + ')' : '') : '', sg ? sg.cl : '', cambia ? 'Sí' : 'No', SECTORES[sectorDe(id, esFondo(b) ? 0 : c.f)] || '']);
