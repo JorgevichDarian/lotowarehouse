@@ -208,6 +208,62 @@
   // y de ahí a la punta derecha de cada cancha (pesada por lo que se pickea en esa cancha).
   // Los bloques con uso (alero de litro / pulmón de lata) solo reciben ese tipo de producto.
   var MUELLE = { x: 31, y: -12 };
+  // Paredes del depósito (metros del croquis; x crece al este, y al sur). El autoelevador solo cruza por los pasos:
+  //   P1 alero ↔ nave de pallets: entre Alero litro tipo A y Litro tipo C
+  //   P2 nave de pallets ↔ picking: entre Zona 15/36 PP y Línea superior; las canchas se reponen todas por el este
+  //   Entre Zona 10 PP y el rack no se pasa: Zona 24 PP (der.), Zona 28 PP y el rack se entran por la calle de abajo (54/77/60)
+  var PAREDES = [
+    [[-8, -6.5], [29.1, -6.5]], [[41.3, -6.5], [98, -6.5]],
+    [[-8, 22.4], [47.2, 22.4]],
+    [[76.7, 22.9], [80.6, 22.9], [80.6, -6.5]]
+  ];
+  var PASOS = [{ x: 35.2, y: -6.5, n: 'Paso alero' }, { x: 51.5, y: 22.4, n: 'Paso a picking' }];
+  // frente de acceso de una posición de piso: punto de la calle (fila 1) frente a ella, y profundidad hasta el pallet
+  function puerta(b, m) {
+    var g = +b.giro || 0, cl = U.calle(b), o = 0.7;
+    if (g === 90 || g === 270) { var x = cl[0][0]; return { p: { x: x + (g === 90 ? o : -o), y: m.y }, prof: Math.abs(m.x - x) }; }
+    var y = cl[0][1]; return { p: { x: m.x, y: y + (g === 180 ? o : -o) }, prof: Math.abs(m.y - y) };
+  }
+  // distancias de manejo sobre una grilla de 0,5 m: los bloques y las paredes no se atraviesan (Dijkstra, 8 vecinos)
+  var recCache = null;
+  function recorrido(rep) {
+    var clave = JSON.stringify([layout.t || 0, Object.keys(layout.bloques).map(function (id) { var b = layout.bloques[id]; return [id, b.x, b.y, b.filas, b.cols, b.cw, b.ch, b.giro || 0]; }), PAREDES, rep]);
+    if (recCache && recCache.clave === clave) return recCache;
+    var X0 = -10, Y0 = -34, S = 0.5, W = Math.ceil((100 - X0) / S), H = Math.ceil((60 - Y0) / S), N = W * H, bl = new Uint8Array(N);
+    var ix = function (x, y) { var i = Math.floor((x - X0) / S), j = Math.floor((y - Y0) / S); return i < 0 || j < 0 || i >= W || j >= H ? -1 : j * W + i; };
+    Object.keys(layout.bloques).forEach(function (id) {
+      var b = layout.bloques[id], w = U.ancho(b), h = U.alto(b);
+      for (var j = 0; j < H; j++) { var cy = Y0 + (j + 0.5) * S; if (cy <= b.y || cy >= b.y + h) continue;
+        for (var i = 0; i < W; i++) { var cx = X0 + (i + 0.5) * S; if (cx > b.x && cx < b.x + w) bl[j * W + i] = 1; } }
+    });
+    PAREDES.forEach(function (pl) { for (var s = 1; s < pl.length; s++) { var a = pl[s - 1], z = pl[s], L2 = Math.hypot(z[0] - a[0], z[1] - a[1]), n = Math.ceil(L2 / 0.05);
+      for (var k = 0; k <= n; k++) { var q = ix(a[0] + (z[0] - a[0]) * k / n, a[1] + (z[1] - a[1]) * k / n); if (q >= 0) bl[q] = 1; } } });
+    var cerca = function (x, y) { var q = ix(x, y); if (q >= 0 && !bl[q]) return q; var i0 = Math.floor((x - X0) / S), j0 = Math.floor((y - Y0) / S), mejor = -1, md = 1e9;
+      for (var r = 1; r <= 8 && mejor < 0; r++) for (var dj = -r; dj <= r; dj++) for (var di = -r; di <= r; di++) { var i = i0 + di, j = j0 + dj; if (i < 0 || j < 0 || i >= W || j >= H || bl[j * W + i]) continue; var dd = di * di + dj * dj; if (dd < md) { md = dd; mejor = j * W + i; } }
+      return mejor; };
+    var dijkstra = function (x, y) {
+      var d = new Float64Array(N).fill(1e9), s = cerca(x, y); if (s < 0) return d;
+      var hq = [s], hd = [0]; d[s] = 0;
+      var push = function (q, v) { var k = hq.length; hq.push(q); hd.push(v); while (k > 0) { var pk = (k - 1) >> 1; if (hd[pk] <= v) break; hq[k] = hq[pk]; hd[k] = hd[pk]; k = pk; } hq[k] = q; hd[k] = v; };
+      var pop = function () { var q = hq[0], lq = hq.pop(), lv = hd.pop(), n = hq.length; if (n) { var k = 0; while (true) { var a = 2 * k + 1, c = a; if (a >= n) break; if (a + 1 < n && hd[a + 1] < hd[a]) c = a + 1; if (hd[c] >= lv) break; hq[k] = hq[c]; hd[k] = hd[c]; k = c; } hq[k] = lq; hd[k] = lv; } return q; };
+      while (hq.length) {
+        var v0 = hd[0], q = pop(); if (v0 > d[q]) continue;
+        var i = q % W, j = (q - i) / W;
+        for (var dj = -1; dj <= 1; dj++) for (var di = -1; di <= 1; di++) {
+          if (!di && !dj) continue; var ni = i + di, nj = j + dj; if (ni < 0 || nj < 0 || ni >= W || nj >= H) continue;
+          var nq = nj * W + ni; if (bl[nq]) continue;
+          if (di && dj && (bl[j * W + ni] || bl[nj * W + i])) continue;   // sin cortar esquinas (las paredes son de una celda)
+          var nv = v0 + (di && dj ? 1.4142 : 1) * S; if (nv < d[nq]) { d[nq] = nv; push(nq, nv); }
+        }
+      }
+      return d;
+    };
+    var dM = dijkstra(MUELLE.x, MUELLE.y), wT = rep.reduce(function (t, r) { return t + r.w; }, 0) || 1, dC = new Float64Array(N);
+    rep.forEach(function (r) { var d = dijkstra(r.x, r.y); for (var q = 0; q < N; q++) dC[q] += Math.min(d[q], 500) * r.w / wT; });
+    var leer2 = function (arr) { return function (p) { var q = cerca(p.x, p.y); if (q < 0) return 500; var i = q % W, j = (q - i) / W; return Math.min(arr[q], 500) + Math.hypot(p.x - (X0 + (i + 0.5) * S), p.y - (Y0 + (j + 0.5) * S)); }; };
+    recCache = { clave: clave, dM: leer2(dM), dC: leer2(dC) };
+    return recCache;
+  }
   function datoAbc(s) { return abcProd && s ? abcProd.articulos[String(s).trim()] || abcProd.articulos[String(+s)] || null : null; }
   // litro = cerveza retornable de litro en vidrio (va al alero); lata = cualquier lata
   function usoDe(f) { f = String(f || '').toUpperCase(); return /LATA/.test(f) ? 'lata' : /\b(1000|970|975) ?CC VIDRIO\b/.test(f) && !/APERITIVO|NO APLICABLE/.test(f) ? 'litro' : ''; }
@@ -398,28 +454,16 @@
       sinLugar: sinLugar.concat(sinSector).map(function (fk) { return famInfo[fk].f || famInfo[fk].cods[0]; }), frentes: slots.length,
       porSector: Object.keys(porSec).map(function (sc) { return { sec: sc, frentes: porSec[sc].length, libres: porSec[sc].filter(function (sl) { return !sl.fam; }).length }; }) };
     // ALMACÉN (zonas de pallets en piso), rearmado completo por ABC de estibas (pallets, 6 meses cerrados).
-    // Recorrido real del autoelevador (07/12/2026): el camión descarga en el alero; entre naves hay solo 2 pasos:
-    //   P1 = entre Litro tipo C y Alero litro tipo A (alero ↔ nave de pallets)
-    //   P2 = entre Zona 15 PP / Zona 36 PP y Línea superior (nave de pallets ↔ nave de picking)
-    // Costo de un lugar = ingreso (muelle → lugar) + reposición (lugar → punta este de cada cancha, pesada por lo que se pickea).
-    var bc = function (id) { var b = layout.bloques[id]; if (!b) return null; return U.centro(b, (b.filas - 1) / 2, (b.cols - 1) / 2); };
-    var med = function (p, q) { return p && q ? { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 } : (p || q); };
-    var P1 = med(bc('AL-LC'), bc('AL-LA')) || { x: 30, y: -4 };
-    var c15 = bc('PP15'), c36 = bc('PP36'), cls = bc('L-SUP');
-    var P2 = c15 && c36 && cls ? { x: (Math.min(c15.x, c36.x) + cls.x + 9) / 2, y: (c15.y + c36.y + cls.y) / 3 } : { x: 50, y: 22 };
-    var man = function (p, q) { return Math.abs(p.x - q.x) + Math.abs(p.y - q.y); };
-    var rep = Object.keys(canchas).map(function (gn) { var g = canchas[gn]; return { x: g.xmax, y: g.ys / Math.max(1, g.n), w: g.peso || 1 }; });
-    var wTot = rep.reduce(function (t, r) { return t + r.w; }, 0) || 1;
-    var aCanchas = function (p) { return rep.reduce(function (t, r) { return t + man(p, r) * r.w / wTot; }, 0); };
-    var desdeP2 = aCanchas(P2);
+    // Costo de un lugar = recorrido real del autoelevador, respetando paredes y pasos (ver PAREDES):
+    //   ingreso (muelle del alero → frente de la zona) + reposición (frente → punta este de cada cancha, pesada
+    //   por lo que se pickea ahí) + 2 × la profundidad del pallet dentro de la zona (entrar y salir).
+    var rep = Object.keys(canchas).map(function (gn) { var g = canchas[gn]; return { x: g.xmax + 0.8, y: g.ys / Math.max(1, g.n), w: g.peso || 1 }; });
+    var R = recorrido(rep);
     var lugares = [], zonaInfo = {};
     Object.keys(layout.bloques).forEach(function (id) {
       var b = layout.bloques[id]; if (b.tipo === 'cancha') return;
-      var enAlero = /^AL-L[AB]$|^AL-PL$/.test(id);   // alero: fuera de la nave de pallets (litro A/B y pulmón de latas)
       celdas(b).forEach(function (c) {
-        var m = centro(b, c), d;
-        if (enAlero) d = man(MUELLE, m) + man(m, P1) + man(P1, P2) + desdeP2;
-        else d = man(MUELLE, P1) + man(P1, m) + man(m, P2) + desdeP2;
+        var m = centro(b, c), pu = puerta(b, m), d = R.dM(pu.p) + R.dC(pu.p) + 2 * pu.prof;
         lugares.push({ k: c.k, d: d, uso: b.uso || '', bl: id, f: c.f, c: c.c });
       });
     });
@@ -610,6 +654,10 @@
   function dibujarEtiquetas() {
     capaEtq.clearLayers();
     var z = mapa.getZoom(), bnd = mapa.getBounds().pad(0.1);
+    if (cfg.color === 'sug') {   // paredes (rojo) y pasos (verde) que usa el plan de almacén para medir el recorrido
+      PAREDES.forEach(function (pl) { L.polyline(pl.map(function (p) { return aLL(p[0], p[1]); }), { renderer: render, color: '#FF4D4D', weight: 5, opacity: 0.9, interactive: false }).addTo(capaEtq); });
+      PASOS.forEach(function (p) { L.circleMarker(aLL(p.x, p.y), { renderer: render, radius: 9, color: '#2ECC71', weight: 3, fillOpacity: 0.3, interactive: false }).bindTooltip(p.n, { permanent: z >= 19, direction: 'top', className: 'etq' }).addTo(capaEtq); });
+    }
     Object.keys(layout.bloques).forEach(function (id) {
       var b = layout.bloques[id];
       if (z >= 19) {
@@ -736,7 +784,7 @@
         '<div class="fila-btn"><button type="button" class="btn prim chico" id="p-fres">Imprimir planilla SKU frescura</button></div></div>';
       if (abcProd) { var sg = (planVista || plan() || {})[sel];
         h += '<div class="tarj"><h3>Sugerencia para esta posición</h3><p>Hoy: <b>' + esc((p.it || []).map(function (i) { return i.s; }).join(' / ') || 'vacía') + '</b><br>Va: <b>' + esc(sg ? codPlan(sel, sg) + ' · ' + (descSku(codPlan(sel, sg)) || sg.f) : 'sin sugerencia') + '</b>' + (sg ? ' (clase ' + esc(sg.cl) + ')' : '') + (sg && sg.lanz ? '<br><b style="color:#2ECC71">Lanzamiento: va primero en su sector.</b>' : '') + (sg && sg.prestado ? '<br><span style="color:#FFB35C">Es de ' + esc(sg.prestado) + ', pero ahí no entra: queda acá, lo más cerca posible.</span>' : '') + '</p>' +
-          '<p class="nota">' + (b.tipo === 'cancha' ? 'Sector: <b>' + esc(SECTORES[sectorDe(b.id, esFondo(b) ? 0 : +sel.split('|')[1].split('-')[0])] || 'sin sector') + '</b>. ' : 'Almacén: ABC por pallets (6 meses). Las zonas con menos recorrido (muelle → paso del alero → zona → paso de Línea superior → canchas) son para los A. ' + (sg && sg.tl ? 'Zona de ' + (sg.tl === 'laton' ? 'latones' : 'latas') + ' (no se mezclan). ' : '')) + (b.tipo === 'cancha' ? 'Dentro del sector se arma por ABC: los que más se pickean, en los frentes más cerca de la reposición y con más frentes. "Hoy" es lo cargado hoy; "Va" es lo que pide el plan (igual que "SKU sugerido" en el CSV).' : 'Lugares por familia según el % de pallets que mueve; los más rápidos, en las posiciones con menos recorrido desde el alero y hacia las canchas.') + '</p></div>'; }
+          '<p class="nota">' + (b.tipo === 'cancha' ? 'Sector: <b>' + esc(SECTORES[sectorDe(b.id, esFondo(b) ? 0 : +sel.split('|')[1].split('-')[0])] || 'sin sector') + '</b>. ' : 'Almacén: ABC por pallets (6 meses). Las posiciones con menos recorrido real del autoelevador (muelle → paso del alero → zona → paso a picking → punta este de las canchas, sin atravesar paredes) son para los A. ' + (sg && sg.tl ? 'Zona de ' + (sg.tl === 'laton' ? 'latones' : 'latas') + ' (no se mezclan). ' : '')) + (b.tipo === 'cancha' ? 'Dentro del sector se arma por ABC: los que más se pickean, en los frentes más cerca de la reposición y con más frentes. "Hoy" es lo cargado hoy; "Va" es lo que pide el plan (igual que "SKU sugerido" en el CSV).' : 'Lugares por familia según el % de pallets que mueve; los más rápidos, en las posiciones con menos recorrido desde el alero y hacia las canchas.') + '</p></div>'; }
     } else {
       if (cfg.color === 'fres') { var fl = fresLista(); h += '<div class="tarj"><h2>Frescura</h2><p>' + (fl.length ? '<b>' + fl.length + '</b> posiciones con pallets bloqueados o con bloqueo en ≤ ' + (+cfg.fres || 30) + ' días. Tocá una en rojo o ámbar para imprimir su planilla.' : 'No hay pallets con problema de frescura con ese margen.') + '</p>' +
         '<div class="fila-btn"><button type="button" class="btn prim chico" id="p-fres-todas">Ver la lista y elegir cuáles imprimir</button></div></div>'; }
@@ -1112,7 +1160,7 @@
       Object.keys(r.grupos).sort().map(function (g) { return fila(g, r.grupos[g]); }).join('') + fila('Total', t).replace('<tr>', '<tr style="font-weight:700">') + '</tbody></table></div></div>' +
       '<div class="caja-b"><div class="herr"><h2 style="margin:0;flex:1">Productos fuera de su zona</h2><button type="button" class="btn sec chico" id="a-plan">Plan sugerido (CSV)</button>' + (puede('layout') ? '<button type="button" class="btn sec chico" id="a-cat">Proponer categorías de las canchas</button>' + (leer('ldDepCatAntes', null) ? '<button type="button" class="btn sec chico" id="a-cat-x">Volver a las categorías anteriores</button>' : '') + '<button type="button" class="btn prim chico" id="a-fijar">Fijar posiciones de las canchas</button>' : '') + '<button type="button" class="btn sec chico" id="a-csv">Descargar (CSV para Excel)</button></div>' +
       (function () { var pl = plan(), i = planInfo; if (!pl || !i) return ''; return '<div class="cifras"><div class="cifra"><b>' + i.activos + '</b><span>productos activos (venta de picking o stock)</span></div><div class="cifra"><b>' + i.conFrente + '</b><span>con frente en las canchas según el plan</span></div><div class="cifra"><b>' + i.nuevos + '</b><span>hoy sin frente, el plan les da uno</span></div><div class="cifra"><b>' + i.frentes + '</b><span>frentes de picking en total</span></div></div>' +
-        '<p class="nota">' + (i.lanz ? i.lanz + ' lanzamiento(s) vigente(s) van primero en su sector. ' : '') + (i.anulados ? 'Quedaron afuera ' + i.anulados + ' productos anulados en Chess. ' : '') + (vigentes ? 'Anulados según Chess, actualizado ' + esc(String(vigentes.generado).replace('T', ' ').slice(0, 16)) + ' (' + vigentes.n + ' artículos vigentes).' : 'Anulados según la lista de SKUs cargada (todavía no llegó la lista diaria de Chess).') + '</p>' + (i.zonas && i.zonas.length ? '<details style="margin:8px 0"><summary><b>Almacén: qué va en cada zona</b> (de menos a más recorrido)</summary><div class="tabla-caja"><table><thead><tr><th>Zona</th><th class="n">Lugares A</th><th class="n">B</th><th class="n">C</th><th>Latas / latones</th></tr></thead><tbody>' + i.zonas.map(function (z) { return '<tr><td>' + esc(z.nombre) + '</td><td class="n">' + z.A + '</td><td class="n">' + z.B + '</td><td class="n">' + z.C + '</td><td>' + (z.tl === 'laton' ? 'Latones (sin latas)' : z.tl === 'lata' ? 'Latas (sin latones)' : '') + '</td></tr>'; }).join('') + '</tbody></table></div><p class="nota">Recorrido: el camión descarga en el alero, entra a la nave de pallets por el paso entre Litro tipo C y Alero litro A, y la reposición va a las canchas por el paso entre Zona 15/36 PP y Línea superior. El litro va solo al alero de litro y al Litro tipo C; el pulmón del alero solo latas; latas y latones nunca en la misma zona.</p></details>' : '') + (i.porSector ? '<p class="nota">Frentes por sector: ' + i.porSector.map(function (x) { return '<b>' + esc(SECTORES[x.sec] || x.sec) + '</b> ' + x.frentes; }).join(' · ') + '</p>' : '') + (i.sinLugar.length ? '<p class="nota" style="color:#FFB35C"><b>No entran ' + i.sinLugar.length + ' productos</b> (faltan frentes): ' + esc(i.sinLugar.slice(0, 12).join(' / ')) + (i.sinLugar.length > 12 ? '…' : '') + '</p>' : '<p class="nota">Todos los productos activos tienen su frente. Dentro de cada sector se ordenan por ABC y los frentes que sobran se reparten por volumen de picking (los A primero). Los que no entran en su sector quedan en el sector con lugar más cercano.</p>'); })() +
+        '<p class="nota">' + (i.lanz ? i.lanz + ' lanzamiento(s) vigente(s) van primero en su sector. ' : '') + (i.anulados ? 'Quedaron afuera ' + i.anulados + ' productos anulados en Chess. ' : '') + (vigentes ? 'Anulados según Chess, actualizado ' + esc(String(vigentes.generado).replace('T', ' ').slice(0, 16)) + ' (' + vigentes.n + ' artículos vigentes).' : 'Anulados según la lista de SKUs cargada (todavía no llegó la lista diaria de Chess).') + '</p>' + (i.zonas && i.zonas.length ? '<details style="margin:8px 0"><summary><b>Almacén: qué va en cada zona</b> (de menos a más recorrido)</summary><div class="tabla-caja"><table><thead><tr><th>Zona</th><th class="n">Lugares A</th><th class="n">B</th><th class="n">C</th><th>Latas / latones</th></tr></thead><tbody>' + i.zonas.map(function (z) { return '<tr><td>' + esc(z.nombre) + '</td><td class="n">' + z.A + '</td><td class="n">' + z.B + '</td><td class="n">' + z.C + '</td><td>' + (z.tl === 'laton' ? 'Latones (sin latas)' : z.tl === 'lata' ? 'Latas (sin latones)' : '') + '</td></tr>'; }).join('') + '</tbody></table></div><p class="nota">Recorrido real: el camión descarga en el alero, entra a la nave por el paso entre Alero litro A y Litro tipo C, y repone las canchas por el paso al este de Línea superior (todas se cargan por el este). Entre Zona 10 PP y el rack no se pasa: Zona 24 der., 28 y el rack se entran por la calle de abajo. En Plan sugerido se ven las paredes (rojo) y los pasos (verde). El litro va solo al alero de litro y al Litro tipo C; el pulmón del alero solo latas; latas y latones nunca en la misma zona.</p></details>' : '') + (i.porSector ? '<p class="nota">Frentes por sector: ' + i.porSector.map(function (x) { return '<b>' + esc(SECTORES[x.sec] || x.sec) + '</b> ' + x.frentes; }).join(' · ') + '</p>' : '') + (i.sinLugar.length ? '<p class="nota" style="color:#FFB35C"><b>No entran ' + i.sinLugar.length + ' productos</b> (faltan frentes): ' + esc(i.sinLugar.slice(0, 12).join(' / ')) + (i.sinLugar.length > 12 ? '…' : '') + '</p>' : '<p class="nota">Todos los productos activos tienen su frente. Dentro de cada sector se ordenan por ABC y los frentes que sobran se reparten por volumen de picking (los A primero). Los que no entran en su sector quedan en el sector con lugar más cercano.</p>'); })() +
       '<p class="nota">Clase del producto: en canchas, la de picking (bultos, ' + esc((abcProd.periodos && abcProd.periodos.picking || []).length || 3) + ' meses); en pallets en piso, la de estibas (pallets, ' + esc((abcProd.periodos && abcProd.periodos.estibas || []).length || 6) + ' meses). Un código sin movimiento cuenta como C. Tocá la ubicación para verla en el mapa.</p>' +
       '<div class="tabla-caja"><table><thead><tr><th>Ubicación</th><th>Zona</th><th>SKU</th><th>Descripción</th><th>Clase</th><th>Qué hacer</th><th>Lugar sugerido</th></tr></thead><tbody>' +
       (r.mal.length ? r.mal.map(function (m) { return m.its.filter(function (i) { return i.cl !== m.zona; }).map(function (i) {
