@@ -16,7 +16,9 @@
         ".read": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor')",
         "rutas": {
           ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'vendedor'",
-          ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'"
+          "$pat": {
+            ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador' && (newData.exists() || !($pat.endsWith('-PEND') || $pat.endsWith('-REC')) || data.child('borrar').val() === true)"
+          }
         },
         "visitas": { ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'vendedor'", "$pat": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor')" } },
         "sesiones": { ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'vendedor'", "$pat": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor')" } },
