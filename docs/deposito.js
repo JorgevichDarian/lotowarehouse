@@ -217,7 +217,7 @@
   // SECTORES de las canchas (definidos por Ivo, 07/12/2026). Fila 1 = índice 0.
   var SECTORES = {
     latas: 'Latas y latones', ss: 'Single serve (gaseosas y aguas chicas)', fam: 'Gaseosas y aguas familiares',
-    litro: 'Cerveza litro (1000/970/975, Patagonia 730) y barriles', mkt: 'Marketplace', cajas: 'Cajas, sidras, Corona y otros'
+    litro: 'Cerveza litro (1000/970/975) y barriles', mkt: 'Marketplace', cajas: 'Cajas, sidras, Corona, Patagonia y otros'
   };
   var SECTOR_FILA = {
     'C1-D': ['latas', 'latas'], 'C1-I': ['latas', 'latas'], 'C2-I': ['ss', 'latas'], 'C2-D': ['ss', 'latas'],
@@ -239,7 +239,7 @@
     if (GASEOSA.test(marca)) return /LATA/.test(cal) ? 'latas' : volCc(cal) >= 1500 ? 'fam' : 'ss';
     if (CERVEZA.test(marca)) {
       if (/LATA/.test(cal) || /^(473|354|355|269|710) CC$/.test(cal) && !/VIDRIO|BOT/.test(cal)) return 'latas';
-      if (/^CORONA/.test(marca)) return 'cajas';   // Corona (710 y 330) va a Cancha 5
+      if (/^(CORONA|PATAGONIA)/.test(marca)) return 'cajas';   // Corona y Patagonia (vienen en caja) van a Cancha 5
       var v = volCc(cal); if (v >= 700 || /730|710/.test(cal)) return 'litro';
       return 'cajas';
     }
@@ -255,7 +255,7 @@
     var cer = /^(QUILMES|ANDES|BRAHMA|STELLA|CORONA|PATAGONIA|PATAGO|BUD|MICHELOB|STOUT)/.test(d);
     var vol = 0, m = d.match(/(\d+(?:[.,]\d+)?)\s*L\b/); if (m) vol = parseFloat(m[1].replace(',', '.')) * 1000; else { m = d.match(/(\d{3,4})\s*(?:CC|#|$)/) || d.match(/(?:PET|LAT|CAN|RET|OW|VD)\D*(\d{3,4})/); if (m) vol = +m[1]; }
     if (beb) return /\bLAT|\bCAN\b/.test(d) ? 'latas' : vol >= 1500 ? 'fam' : 'ss';
-    if (cer) { if (/\bLAT|\bCAN\b/.test(d)) return 'latas'; if (/^CORONA/.test(d)) return 'cajas'; if (/RET|1000|970|975|710|730/.test(d)) return 'litro'; return 'cajas'; }
+    if (cer) { if (/\bLAT|\bCAN\b/.test(d)) return 'latas'; if (/^(CORONA|PATAGO)/.test(d)) return 'cajas'; if (/RET|1000|970|975|710|730/.test(d)) return 'litro'; return 'cajas'; }
     if (/SIDRA|JAGER/.test(d)) return 'cajas';
     return 'mkt';
   }
@@ -1685,7 +1685,7 @@
         '<li><b>Alerta de tendencia (en vivo)</b>: con la base de ventas que se actualiza todos los días, el Tablero Depósito calcula también el ABC <b>solo del mes en curso</b>. En la pestaña ABC, "Tendencia del mes" muestra los productos que <b>vienen subiendo</b> (este mes rinden como una clase mejor) y los que <b>vienen bajando</b> (eran A y este mes vienen en C o sin venta). <b>No cambia el layout</b>: es un aviso. Con "Darle prioridad" el producto pasa a lanzamiento por 30 días y va primero en su sector.</li>' +
         '<li><b>Productos nuevos</b>: sin ventas en los meses del ABC cuentan como C, salvo que (1) se marquen como <b>lanzamiento</b> en la pestaña SKUs (van primero en su sector hasta la fecha elegida) o (2) sean el mismo producto que otro que ya está en el ABC (mismo calibre y descripción): en ese caso <b>heredan</b> su clase y van pegados.</li>' +
         '<li><b>Anulados</b>: los artículos anulados en Chess no entran a las canchas. La lista de vigentes la sube todas las noches la bajada de Chess.</li></ul>') +
-      sec('Cómo se arma el plan sugerido', '<ul><li><b>Canchas por sector</b>: cada fila de cancha es de un sector. <b>Latas y latones</b>: Cancha 1 derecha e izquierda, fila 2 de Cancha 2 izquierda y derecha. <b>Single serve</b> (gaseosas y aguas de menos de 1,5 L): fila 1 de Cancha 2 izquierda y derecha, fila 2 de Cancha 3 izquierda y derecha. <b>Familiares</b> (1,5 L o más): fila 1 de Cancha 3 izquierda y derecha, fila 2 de Cancha 5 y de Cancha 4 C. <b>Cerveza litro</b> (1000/970/975, Patagonia 730): Línea superior, Cancha 4 A y B, fila 1 de Cancha 4 C; los <b>barriles</b> también van acá, en Cancha 4 C del lado oeste (lejos de la reposición). <b>Marketplace</b>: Cancha 5 estanterías. <b>Cajas, sidras y Corona</b> (710 y 330): Cancha 5 cabecera y fila 1 de Cancha 5. Dentro de cada sector se arma por ABC: los productos se ordenan por su puesto en el ABC de picking; cada uno tiene al menos un frente y los frentes que sobran se reparten por volumen (primero los A). Los mejores frentes (el bloque más cerca de la reposición, a la derecha) son para los que más se pickean, y los frentes de un mismo producto quedan seguidos. En Cancha 1 derecha, Línea superior y Cancha 4 A y B la columna es un frente (mismo producto adelante y atrás).</li>' +
+      sec('Cómo se arma el plan sugerido', '<ul><li><b>Canchas por sector</b>: cada fila de cancha es de un sector. <b>Latas y latones</b>: Cancha 1 derecha e izquierda, fila 2 de Cancha 2 izquierda y derecha. <b>Single serve</b> (gaseosas y aguas de menos de 1,5 L): fila 1 de Cancha 2 izquierda y derecha, fila 2 de Cancha 3 izquierda y derecha. <b>Familiares</b> (1,5 L o más): fila 1 de Cancha 3 izquierda y derecha, fila 2 de Cancha 5 y de Cancha 4 C. <b>Cerveza litro</b> (1000/970/975): Línea superior, Cancha 4 A y B, fila 1 de Cancha 4 C; los <b>barriles</b> también van acá, en Cancha 4 C del lado oeste (lejos de la reposición). <b>Marketplace</b>: Cancha 5 estanterías. <b>Cajas, sidras, Corona y Patagonia</b> (vienen en caja): Cancha 5 cabecera y fila 1 de Cancha 5. Dentro de cada sector se arma por ABC: los productos se ordenan por su puesto en el ABC de picking; cada uno tiene al menos un frente y los frentes que sobran se reparten por volumen (primero los A). Los mejores frentes (el bloque más cerca de la reposición, a la derecha) son para los que más se pickean, y los frentes de un mismo producto quedan seguidos. En Cancha 1 derecha, Línea superior y Cancha 4 A y B la columna es un frente (mismo producto adelante y atrás).</li>' +
         '<li><b>Almacenamiento</b>: cada familia recibe una cantidad de lugares según su % de pallets. En orden de ranking, toma las posiciones con menos recorrido de autoelevador: desde el alero de carga y descarga hasta la posición, y de ahí a la punta derecha de cada cancha (pesada por lo que se pickea en ella). Cada familia arranca en su mejor lugar y se completa en el mismo bloque y la misma columna, así queda todo junto. El litro solo va al alero de litro y el pulmón solo recibe latas.</li>' +
         '<li>Es una sugerencia: no mueve nada. Se usa para decidir reacomodos y como respaldo de las posiciones sugeridas.</li></ul>') +
       sec('Frescura y bloqueo', '<ul><li><b>Bloqueo</b> = vencimiento − días de bloqueo del maestro de estibas. Desde esa fecha el producto no se despacha. Si el SKU no está en el maestro, se usa el vencimiento.</li>' +
