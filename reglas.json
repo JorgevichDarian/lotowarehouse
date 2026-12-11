@@ -13,26 +13,26 @@
 
     "dias": {
       "$dia": {
-        ".read": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor')",
+        ".read": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor' && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')",
         "rutas": {
           ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'vendedor'",
           "$pat": {
             ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador' && (newData.exists() || !($pat.endsWith('-PEND') || $pat.endsWith('-REC')) || data.child('borrar').val() === true)"
           }
         },
-        "visitas": { ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'vendedor'", "$pat": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor')" } },
-        "sesiones": { ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'vendedor'", "$pat": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor')" } },
-        "gps": { ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'vendedor'", "$pat": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor')" } },
-        "trazas": { "$pat": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor')" } },
-        "optimo": { ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'vendedor'", "$pat": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor')" } },
-        "noconcretadas": { ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'vendedor'", "$pat": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor')" } },
-        "comodatos": { "$pat": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor')" } },
+        "visitas": { ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'vendedor'", "$pat": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor' && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')" } },
+        "sesiones": { ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'vendedor'", "$pat": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor' && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')" } },
+        "gps": { ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'vendedor'", "$pat": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor' && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')" } },
+        "trazas": { "$pat": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor' && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')" } },
+        "optimo": { ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'vendedor'", "$pat": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor' && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')" } },
+        "noconcretadas": { ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'vendedor'", "$pat": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor' && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')" } },
+        "comodatos": { "$pat": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor' && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')" } },
         "ncmanual": { ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'vendedor'", ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'" },
-        "avisosAuto": { "$pat": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor')" } },
-        "checklist": { "$pat": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor')" } },
-        "checklistCierre": { "$pat": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor')" } },
-        "avisosVend": { ".read": "auth != null && root.child('usuarios').child(auth.uid).exists()", "$pat": { "$cod": { ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()" } } },
-        "pagos": { "$pat": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor')" } },
+        "avisosAuto": { "$pat": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor' && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')" } },
+        "checklist": { "$pat": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor' && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')" } },
+        "checklistCierre": { "$pat": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor' && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')" } },
+        "avisosVend": { ".read": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')", "$pat": { "$cod": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')" } } },
+        "pagos": { "$pat": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor' && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')" } },
         "noruteados": {
           ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'vendedor'",
           "captura": { ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador' && !data.exists()" },
@@ -42,8 +42,8 @@
     },
 
     "demoras": {
-      ".read": "auth != null && root.child('usuarios').child(auth.uid).exists()",
-      "$cod": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor')" }
+      ".read": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')",
+      "$cod": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor' && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')" }
     },
     "pushConfig": {
       ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'",
@@ -51,7 +51,7 @@
       "publica": { ".read": true }
     },
     "push": {
-      ".read": "auth != null && root.child('usuarios').child(auth.uid).exists()",
+      ".read": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')",
       "$cod": {
         "$id": {
           ".write": "(auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador') || (newData.exists() && root.child('seguimiento').child(newData.child('tok').val() + '').child('cod').val() === $cod) || (!newData.exists() && root.child('seguimiento').child(data.child('tok').val() + '').child('cod').val() === $cod)",
@@ -59,41 +59,46 @@
         }
       }
     },
+    "tablero": {
+      ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'",
+      ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'",
+      "$dia": { "$pat": { ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'visor' && root.child('usuarios').child(auth.uid).child('camiones').child($pat).val() === true" } }
+    },
     "seguimiento": {
       "$token": {
         ".read": "$token.length >= 16",
-        ".write": "auth != null && root.child('usuarios').child(auth.uid).exists()"
+        ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')"
       }
     },
     "horasEntrega": {
-      ".read": "auth != null && root.child('usuarios').child(auth.uid).exists()",
-      "$cod": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor')" }
+      ".read": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')",
+      "$cod": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor' && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')" }
     },
     "horasEntregaInit": {
-      ".read": "auth != null && root.child('usuarios').child(auth.uid).exists()",
+      ".read": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')",
       ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'"
     },
     "comprobantes": {
       ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'",
       "$id": {
-        ".write": "auth != null && (((root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor') && !data.exists()) || (root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador' && !newData.exists()))",
+        ".write": "auth != null && (((root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor' && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor') && !data.exists()) || (root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador' && !newData.exists()))",
         ".validate": "newData.child('datos').isString() && newData.child('datos').val().length < 6000000"
       }
     },
     "adjuntos": {
-      ".read": "auth != null && root.child('usuarios').child(auth.uid).exists()",
+      ".read": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')",
       "$id": { ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'" }
     },
     "demoraManual": {
-      ".read": "auth != null && root.child('usuarios').child(auth.uid).exists()",
+      ".read": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')",
       "$cod": { ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'" }
     },
 
     "descuentos": {
-      ".read": "auth != null && root.child('usuarios').child(auth.uid).exists()",
+      ".read": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')",
       ".indexOn": ["dia", "estado"],
       "$id": {
-        ".write": "auth != null && (root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador' || (!data.exists() && newData.child('estado').val() === 'pendiente' && newData.child('uid').val() === auth.uid))"
+        ".write": "auth != null && (root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador' || (!data.exists() && newData.child('estado').val() === 'pendiente' && newData.child('uid').val() === auth.uid && root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor'))"
       }
     },
 
