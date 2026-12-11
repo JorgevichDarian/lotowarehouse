@@ -62,7 +62,7 @@
     "tablero": {
       ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'",
       ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'",
-      "$dia": { "$pat": { ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'visor' && root.child('usuarios').child(auth.uid).child('camiones').child($pat).val() === true" } }
+      "$dia": { "$pat": { ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'visor' && root.child('usuarios').child(auth.uid).child('camiones').child($pat).val() === true", ".validate": "newData.hasChild('mapa') || newData.child('v').val() >= 2" } }
     },
     "seguimiento": {
       "$token": {
