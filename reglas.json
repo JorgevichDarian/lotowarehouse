@@ -18,7 +18,7 @@
           ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'vendedor'",
           "$pat": {
             ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'visor' && root.child('usuarios').child(auth.uid).child('camiones').child($pat).val() === true",
-            ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador' && (newData.exists() || !($pat.endsWith('-PEND') || $pat.endsWith('-REC')) || data.child('borrar').val() === true)"
+            ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador' && ((newData.exists() && ((newData.child('v').isNumber() && newData.child('v').val() >= 2) || (!data.child('v').exists() && $dia <= '2026-12-15'))) || (!newData.exists() && (data.child('borrar').val() === true || (!data.child('v').exists() && $dia <= '2026-12-15' && !($pat.endsWith('-PEND') || $pat.endsWith('-REC'))))))"
           }
         },
         "visitas": { ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'vendedor'", "$pat": { ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'visor' && root.child('usuarios').child(auth.uid).child('camiones').child($pat).val() === true", ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor' && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')" } },
