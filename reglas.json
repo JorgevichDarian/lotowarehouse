@@ -39,7 +39,8 @@
           "captura": { ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador' && !data.exists()" },
           "gestion": { "$k": { ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'" } }
         },
-        "pendientes": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'" } }
+        "pendientes": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'" } },
+        "ordenManual": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'" } }
       }
     },
 
