@@ -730,36 +730,40 @@
     return e;
   }
   var CSS_FRENTE = '@page{size:A4 portrait;margin:6mm}*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#000}' +
-    '.hoja{height:284mm;display:flex;flex-direction:column;justify-content:space-between;page-break-after:always}.hoja:last-child{page-break-after:auto}' +
-    '.fr{height:139mm;border:2px solid #000;display:grid;grid-template-columns:38mm 1fr 44mm;grid-template-rows:10mm 16mm 1fr;font-size:3.2mm}' +
-    '.izq .lgi{margin-top:auto;text-align:center;padding-top:1mm}.izq .lgi img{width:24mm;display:inline-block}.der .lgd{margin-top:auto;text-align:center;padding:1mm 2mm 2mm}.der .lgd img{width:34mm;display:inline-block}.fr.fres{border:1.4mm solid #C00}.fres .top{background:#C00;color:#fff}.fres .top div{border-color:#fff}' +
-    '.corte{border-top:1px dashed #888;height:0}.top{grid-column:1/4;display:flex;border-bottom:1px solid #000}.top div{padding:1mm 2mm;border-right:1px solid #000;display:flex;flex-direction:column;justify-content:center}.top div:last-child{border:0;margin-left:auto}' +
-    '.top b{font-size:4mm}.prod{grid-column:2/4;background:#000;color:#fff;font-weight:700;font-size:7.5mm;display:flex;align-items:center;padding:0 3mm;overflow:hidden;white-space:nowrap}' +
-    '.izq{grid-row:2/4;border-right:1px solid #000;padding:1.5mm;display:flex;flex-direction:column;gap:1.4mm}.izq .k{font-size:2.6mm;font-weight:700;text-decoration:underline}.izq .v{border:1px solid #000;text-align:center;font-weight:700;font-size:4.5mm;padding:.4mm}' +
-    '.fila.com{min-height:15mm;align-items:stretch}.fila.com .et{font-size:3mm;display:flex;align-items:center}.fila.com .txt{flex:1;font-weight:700;font-size:4.2mm;line-height:1.2;padding:1mm 2mm;border-left:1px solid #000;display:flex;align-items:center}.fila.com.alerta .txt{background:#C00;color:#fff}' +
-    '.cen{display:grid;grid-template-rows:auto auto auto auto 1fr;border-right:1px solid #000}.fila{display:flex;align-items:center;border-bottom:1px solid #000;min-height:18mm}.fila .et{width:24mm;font-weight:700;font-size:4.2mm;padding-left:2mm}' +
-    '.fila .gr{flex:1;background:#000;color:#fff;font-weight:700;font-size:14mm;text-align:center;line-height:1.05}.fila .gr.blanco{background:#fff;color:#000}' +
-    '.der{display:flex;flex-direction:column}.der .c{border-bottom:1px solid #000;padding:1.2mm 2mm}.der .c b{display:block;font-size:5mm}.der .c small{font-size:2.6mm;font-weight:700;text-decoration:underline}' +
-    '.alm{font-size:16mm!important;text-align:center}.qr{display:flex;align-items:center;justify-content:center;padding:2mm 1.5mm}.qr svg{width:32mm;height:32mm}' +
-    '.pie{padding:1.2mm 2mm;font-size:3.1mm}.pie .sug{font-size:4.2mm;font-weight:700}.pie .cond{background:#FFF3B0;padding:1mm;margin-top:1mm}.pie .mov{font-size:3.6mm;font-weight:700;margin-top:1mm;border:1px solid #000;padding:1mm}.bloqueado{background:#C00!important;color:#fff!important}';
+    '.hoja{height:284mm;display:flex;flex-direction:column;justify-content:space-between;page-break-after:always}.hoja:last-child{page-break-after:auto}.corte{border-top:1px dashed #888;height:0}' +
+    '.fr{height:139mm;border:2px solid #000;display:flex;flex-direction:column;font-size:3.2mm}' +
+    '.cel{border-right:1px solid #000;padding:.8mm 2mm;display:flex;flex-direction:column;justify-content:center;min-width:0}.cel:last-child{border-right:0}' +
+    '.cel small{font-size:2.3mm;font-weight:700;color:#444}.cel b{font-size:4mm;white-space:nowrap;overflow:hidden}' +
+    '.top{height:10mm;display:flex;border-bottom:1px solid #000}.top .cel{flex:1}.top .cel.w2{flex:1.5}' +
+    '.r2{height:17mm;display:flex;border-bottom:1px solid #000}.r2 .prod{flex:3}.r2 .prod b{font-size:7.5mm}.r2 .sku{flex:1.1;align-items:center}.r2 .sku b{font-size:9mm}' +
+    '.r2 .alm{flex:1;background:#000;color:#fff;align-items:center}.r2 .alm small{color:#fff;align-self:flex-start}.r2 .alm b{font-size:11mm;line-height:1}' +
+    '.r3{height:17mm;display:flex;border-bottom:1px solid #000}.r3 .cel{flex:1.5;align-items:center}.r3 .cel small{align-self:flex-start}.r3 .cel b{font-size:8mm}.r3 .sem{flex:.8}.r3 .pre b{font-size:5mm;color:#777}' +
+    '.r3 .bloqueado{background:#C00;color:#fff}.r3 .bloqueado small{color:#fff}' +
+    '.r4{flex:1;display:flex;border-bottom:1px solid #000;min-height:0}.pal{flex:1;border-right:1px solid #000;position:relative;display:flex;align-items:center;justify-content:center}' +
+    '.pal small{position:absolute;top:1.5mm;left:2mm;font-size:3mm;font-weight:700;color:#444}.pal b{font-size:46mm;line-height:1;letter-spacing:-1mm}' +
+    '.lat{width:40mm;display:flex;flex-direction:column;align-items:center;justify-content:space-around;padding:2mm}.qr svg{width:34mm;height:34mm}.lat img{width:34mm}' +
+    '.r5{height:26mm;display:flex}.datos{width:72mm;display:grid;grid-template-columns:repeat(3,1fr);border-right:1px solid #000}.datos .cel{border-bottom:1px solid #000;align-items:center}.datos .cel:nth-child(3n){border-right:0}.datos .cel:nth-child(n+4){border-bottom:0}.datos .cel small{align-self:flex-start;font-size:2mm}' +
+    '.pos{flex:1;padding:1mm 2mm;border-right:1px solid #000;font-size:3mm;overflow:hidden}.pos small{font-size:2.3mm;font-weight:700;color:#444}.pos .sug{font-size:4.4mm;font-weight:700;display:block}' +
+    '.pos .mov{font-size:3.2mm;font-weight:700;border:1px solid #000;padding:.6mm;margin-top:.6mm}.pos .cond{background:#FFF3B0;padding:.6mm;margin-top:.6mm}.pos .com{margin-top:.6mm}.pos .com.alerta{background:#C00;color:#fff;padding:.6mm;font-weight:700}' +
+    '.dpo{width:40mm;display:flex;align-items:center;justify-content:center}.dpo img{height:23mm}' +
+    '.fr.fres{border:1.4mm solid #C00}.fres .top{background:#C00;color:#fff}.fres .top .cel{border-color:#fff}.fres .top small{color:#fff}';
   function frenteHtml(e, i, svg) {
     var sk = e.sug && e.sug[i - 1] ? deFb(e.sug[i - 1]) : '', sug = sk && existe(sk) ? nombre(sk) : '';
     var dB = e.bloq ? diasHasta(e.bloq) : null;
+    var cel = function (cls, k, v) { return '<div class="cel ' + cls + '"><small>' + k + '</small><b>' + v + '</b></div>'; };
     return '<div class="fr' + (e.fres ? ' fres' : '') + '">' +
-      '<div class="top"><div><small>' + (e.fres ? 'PLANILLA SKU FRESCURA' : 'FRENTE DE ESTIBA') + '</small><b>' + esc(e.neg || '') + '</b></div><div><small>' + (e.fres ? 'EMITIDA' : 'INGRESO AL CD') + '</small><b>' + esc(new Date(e.t).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' })) + '</b></div>' +
-      '<div><small>PL. ORIGEN</small><b>' + esc(e.planta || '–') + '</b></div><div><small>VERIFICÓ</small><b>' + esc(e.verif || '') + '</b></div><div><small>ESTIBA</small><b>' + esc(e.id) + '</b></div></div>' +
-      '<div class="izq"><div class="k">PALLET</div><div class="v" style="font-size:7mm">' + i + '/' + e.n + '</div><div class="k">APILABILIDAD</div><div class="v">' + esc(e.ap || '–') + '</div>' +
-      '<div class="k">BUL X PALLET</div><div class="v">' + esc(e.bp || '–') + '</div><div class="k">PISOS</div><div class="v">' + esc(e.pi || '–') + '</div><div class="k">BUL X PISO</div><div class="v">' + esc(e.bpiso || '–') + '</div>' +
-      '<div class="k">PESO</div><div class="v">' + (e.kg ? esc(Number(e.kg).toLocaleString('es-AR')) + ' kg' : '–') + '</div><div class="k">RECIBIÓ</div><div class="v" style="font-size:3.4mm">' + esc(e.recib || '') + '</div>' + (LOGOS.dpo ? '<div class="lgi"><img src="' + LOGOS.dpo + '" alt="DPO"></div>' : '') + '</div>' +
-      '<div class="prod">' + esc(e.d || '') + '</div>' +
-      '<div class="cen"><div class="fila"><span class="et">SKU</span><span class="gr">' + esc(e.s) + '</span></div>' +
-      '<div class="fila"><span class="et">VTO</span><span class="gr">' + esc(fLarga(e.v)) + '</span></div>' +
-      '<div class="fila"><span class="et">BLOQUEO</span><span class="gr' + (dB != null && (dB < 0 || e.fres) ? ' bloqueado' : ' blanco') + '">' + esc(e.bloq ? fLarga(e.bloq) : '–') + '</span></div>' +
-      '<div class="fila com' + (e.fres ? ' alerta' : '') + '"><span class="et">COMENTARIO</span><span class="txt">' + esc(e.com || '') + '</span></div>' +
-      '<div class="pie">' + (sug ? (e.fres ? 'Posición: ' : 'Posición sugerida: ') + '<span class="sug">' + esc(sug) + '</span>' : 'Posición: a definir') + (e.l ? ' · Lote ' + esc(e.l) : '') + (e.tr ? ' · TR ' + esc(e.tr) : '') + (e.chofer ? ' · Chofer ' + esc(e.chofer) : '') +
-      (e.mov && e.mov.length ? '<div class="mov">Antes de guardar, mover (FEFO): ' + esc(U.textoMov(layout.bloques, e.mov)) + '</div>' : '') + (e.cond ? '<div class="cond">' + esc(e.cond) + '</div>' : '') + '</div></div>' +
-      '<div class="der"><div class="c"><small>BULTOS</small><b>' + esc(e.b || '–') + '</b></div><div class="c"><small>SEMANA BLOQUEO</small><b>' + (e.bloq ? semanaIso(e.bloq) : '–') + '</b></div>' +
-      '<div class="c"><small>ALMACENAMIENTO</small><b class="alm">' + esc(e.cl || '–') + '</b></div><div class="qr">' + (svg || '') + '</div>' + (LOGOS.lt ? '<div class="lgd"><img src="' + LOGOS.lt + '" alt="Logística Total"></div>' : '') + '</div></div>';
+      '<div class="top">' + cel('w2', e.fres ? 'PLANILLA SKU FRESCURA' : 'FRENTE DE ESTIBA', esc(e.neg || '')) + cel('w2', e.fres ? 'EMITIDA' : 'INGRESO AL CD', esc(new Date(e.t).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' }))) +
+        cel('', 'PL. ORIGEN', esc(e.planta || '–')) + cel('', 'VERIFICÓ', esc(e.verif || '')) + cel('', 'RECIBIÓ', esc(e.recib || '')) + cel('', 'TR', esc(e.tr || '–')) + cel('w2', 'ESTIBA', esc(e.id)) + '</div>' +
+      '<div class="r2">' + cel('prod', 'PRODUCTO', esc(e.d || '')) + cel('sku', 'SKU', esc(e.s)) + cel('alm', 'ALMACENAMIENTO', esc(e.cl || '–')) + '</div>' +
+      '<div class="r3">' + cel('', 'VENCIMIENTO', esc(fLarga(e.v))) + cel('pre', 'PREBLOQUEO', e.prebloq ? esc(fLarga(e.prebloq)) : '(a definir)') +
+        cel(dB != null && (dB < 0 || e.fres) ? 'bloqueado' : '', 'BLOQUEO', esc(e.bloq ? fLarga(e.bloq) : '–')) + cel('sem', 'SEMANA BLOQUEO', e.bloq ? semanaIso(e.bloq) : '–') + '</div>' +
+      '<div class="r4"><div class="pal"><small>PALLET</small><b>' + i + '/' + e.n + '</b></div><div class="lat"><div class="qr">' + (svg || '') + '</div>' + (LOGOS.lt ? '<img src="' + LOGOS.lt + '" alt="Logística Total">' : '') + '</div></div>' +
+      '<div class="r5"><div class="datos">' + cel('', 'APILABILIDAD', esc(e.ap || '–')) + cel('', 'BUL x PALLET', esc(e.bp || '–')) + cel('', 'PISOS', esc(e.pi || '–')) +
+        cel('', 'BUL x PISO', esc(e.bpiso || '–')) + cel('', 'PESO', e.kg ? esc(Number(e.kg).toLocaleString('es-AR')) + ' kg' : '–') + cel('', 'BULTOS ESTIBA', esc(e.b || '–')) + '</div>' +
+        '<div class="pos"><small>' + (e.fres ? 'POSICIÓN' : 'POSICIÓN SUGERIDA') + '</small><span class="sug">' + esc(sug || 'a definir') + '</span>' + ([e.l ? 'Lote ' + esc(e.l) : '', e.chofer ? 'Chofer ' + esc(e.chofer) : ''].filter(Boolean).join(' · ')) +
+        (e.mov && e.mov.length ? '<div class="mov">Antes de guardar, mover (FEFO): ' + esc(U.textoMov(layout.bloques, e.mov)) + '</div>' : '') + (e.cond ? '<div class="cond">' + esc(e.cond) + '</div>' : '') +
+        (e.com ? '<div class="com' + (e.fres ? ' alerta' : '') + '">' + esc(e.com) + '</div>' : '') + '</div>' +
+        '<div class="dpo">' + (LOGOS.dpo ? '<img src="' + LOGOS.dpo + '" alt="DPO">' : '') + '</div></div></div>';
   }
   function imprimirFrentesMov(e, soloFaltan) {
     var w = window.open('', '_blank');
