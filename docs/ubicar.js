@@ -111,8 +111,18 @@
   // 0 = arriba, 90 = derecha, 180 = abajo, 270 = izquierda. Fila/posición son lógicas; esto da la celda física.
   // Numeración vista de frente al bloque, parado en la calle del autoelevador (fila 1): las posiciones se cuentan
   // de izquierda a derecha y las filas hacia el fondo (2, 3, 4…).
-  function fisica(b, f, c) { var g = +b.giro || 0; if (g === 180) return { r: b.filas - 1 - f, c: c }; if (g === 90) return { r: b.cols - 1 - c, c: b.filas - 1 - f }; if (g === 270) return { r: c, c: f }; return { r: f, c: b.cols - 1 - c }; }
-  function logica(b, r, c) { var g = +b.giro || 0; if (g === 180) return { f: b.filas - 1 - r, c: c }; if (g === 90) return { f: b.filas - 1 - c, c: b.cols - 1 - r }; if (g === 270) return { f: c, c: r }; return { f: r, c: b.cols - 1 - c }; }
+  // Las CANCHAS DE PICKING quedan con su numeración original (la reposición entra por el este y los sectores,
+  // los frentes A y "la punta este" dependen de ese orden).
+  function fisica(b, f, c) {
+    var g = +b.giro || 0;
+    if (b.tipo === 'cancha') { if (g === 180) return { r: b.filas - 1 - f, c: b.cols - 1 - c }; if (g === 90) return { r: c, c: b.filas - 1 - f }; if (g === 270) return { r: b.cols - 1 - c, c: f }; return { r: f, c: c }; }
+    if (g === 180) return { r: b.filas - 1 - f, c: c }; if (g === 90) return { r: b.cols - 1 - c, c: b.filas - 1 - f }; if (g === 270) return { r: c, c: f }; return { r: f, c: b.cols - 1 - c };
+  }
+  function logica(b, r, c) {
+    var g = +b.giro || 0;
+    if (b.tipo === 'cancha') { if (g === 180) return { f: b.filas - 1 - r, c: b.cols - 1 - c }; if (g === 90) return { f: b.filas - 1 - c, c: r }; if (g === 270) return { f: c, c: b.cols - 1 - r }; return { f: r, c: c }; }
+    if (g === 180) return { f: b.filas - 1 - r, c: c }; if (g === 90) return { f: b.filas - 1 - c, c: b.cols - 1 - r }; if (g === 270) return { f: c, c: r }; return { f: r, c: b.cols - 1 - c };
+  }
   function dims(b) { var g = +b.giro || 0, v = g === 90 || g === 270; return { r: v ? b.cols : b.filas, c: v ? b.filas : b.cols }; }
   function ancho(b) { return dims(b).c * b.cw; }
   function alto(b) { return dims(b).r * b.ch; }
@@ -122,7 +132,7 @@
   function calle(b) { var g = +b.giro || 0, W = ancho(b), H = alto(b), x = b.x, y = b.y; return g === 90 ? [[x + W, y], [x + W, y + H]] : g === 180 ? [[x, y + H], [x + W, y + H]] : g === 270 ? [[x, y], [x, y + H]] : [[x, y], [x + W, y]]; }
   // gira la grilla (nuevo giro) sin mover el bloque: devuelve el mapa 'f-c' viejo → 'f-c' nuevo
   function girar(b, giro) {
-    var viejo = { filas: b.filas, cols: b.cols, giro: +b.giro || 0 }, d = dims(b), mapa = {};
+    var viejo = { filas: b.filas, cols: b.cols, giro: +b.giro || 0, tipo: b.tipo }, d = dims(b), mapa = {};
     b.giro = giro; if (giro === 90 || giro === 270) { b.filas = d.c; b.cols = d.r; } else { b.filas = d.r; b.cols = d.c; }
     for (var f = 0; f < viejo.filas; f++) for (var c = 0; c < viejo.cols; c++) { var p = fisica(viejo, f, c), l = logica(b, p.r, p.c); mapa[f + '-' + c] = l.f + '-' + l.c; }
     if (!giro) delete b.giro;

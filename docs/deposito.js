@@ -1918,12 +1918,13 @@
   // siga en su lugar físico, se renumeran las posiciones de esas grillas: categorías, posiciones apagadas,
   // lo cargado hoy y las asignaciones de las canchas.
   function numerarIzq() {
-    if (layout.numIzq === 3 || !puede('layout') || !fb || !fb.sesion()) return;
+    if (layout.numIzq === 4 || !puede('layout') || !fb || !fb.sesion()) return;
     return fb.get('deposito/layout/numIzq').then(function (ya) {
-      if (ya === 3) { layout.numIzq = 3; guardar('ldDepLayout', layout); return; }
+      if (ya === 4) { layout.numIzq = 4; guardar('ldDepLayout', layout); return; }
       // el 17/12 hubo dos versiones previas por unos minutos (1: daba vuelta 180° y 270°; 2: 90° y 180°): se completa lo que falte
-      var girar = ya === 1 ? [0, 90] : ya === 2 ? [0, 270] : [0, 90, 180, 270];
-      var ids = Object.keys(layout.bloques).filter(function (id) { return girar.indexOf(+layout.bloques[id].giro || 0) >= 0; });
+      // qué giros quedaron dados vuelta según la versión que ya corrió; objetivo (4): todos menos las canchas, que vuelven a su numeración original
+      var hecho = { 1: [180, 270], 2: [90, 180], 3: [0, 90, 180, 270] }[ya] || [];
+      var ids = Object.keys(layout.bloques).filter(function (id) { var b = layout.bloques[id], g = +b.giro || 0; return (hecho.indexOf(g) >= 0) !== (b.tipo !== 'cancha'); });
       var mapas = {}, cambiosPos = {}, n = 0;
       ids.forEach(function (id) {
         var b = layout.bloques[id], m = {};
@@ -1935,7 +1936,7 @@
         viejos.forEach(function (k) { nuevos[pre + m[k.slice(pre.length)]] = pos[k]; delete pos[k]; cambiosPos[k.replace('|', '~')] = null; });
         Object.keys(nuevos).forEach(function (k) { pos[k] = nuevos[k]; cambiosPos[k.replace('|', '~')] = limpiar(nuevos[k]); n++; });
       });
-      layout.numIzq = 3;
+      layout.numIzq = 4;
       if (Object.keys(cambiosPos).length) { guardarDia(); subir('patch', 'deposito/dias/' + DIA + '/pos', cambiosPos); }
       if (ids.length) fb.get('deposito/asig').then(function (a) {
         if (!a) return; var ch = {};
@@ -1944,7 +1945,7 @@
         if (Object.keys(ch).length) subir('patch', 'deposito/asig', ch);
       }).catch(function () {});
       guardarLayout(); dibujar(); panel();
-      if (ids.length) aviso('Numeración nueva: mirando el bloque de frente desde la calle, la posición 1 queda a la izquierda. Se renumeraron ' + ids.length + ' grillas' + (n ? ' y ' + n + ' posiciones cargadas hoy' : '') + '; los pallets siguen en el mismo lugar.');
+      if (ids.length) aviso('Numeración actualizada: almacenamiento de izquierda a derecha visto de frente; las canchas de picking, como siempre (reposición desde el este). Se renumeraron ' + ids.length + ' grillas' + (n ? ' y ' + n + ' posiciones cargadas hoy' : '') + '; los pallets siguen en el mismo lugar.');
     }).catch(function () {});
   }
   function conectar() {
