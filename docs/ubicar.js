@@ -109,8 +109,9 @@
   function textoMov(bloques, mov) { return (mov || []).map(function (m) { return m.n + ' pal. vto ' + fCorta(m.v) + ': ' + corto(bloques, m.de) + ' → ' + corto(bloques, m.a); }).join(' · '); }
   // geometría de la grilla: "giro" dice de qué lado está la fila 1 (la que da a la calle del autoelevador)
   // 0 = arriba, 90 = derecha, 180 = abajo, 270 = izquierda. Fila/posición son lógicas; esto da la celda física.
-  function fisica(b, f, c) { var g = +b.giro || 0; if (g === 180) return { r: b.filas - 1 - f, c: b.cols - 1 - c }; if (g === 90) return { r: c, c: b.filas - 1 - f }; if (g === 270) return { r: b.cols - 1 - c, c: f }; return { r: f, c: c }; }
-  function logica(b, r, c) { var g = +b.giro || 0; if (g === 180) return { f: b.filas - 1 - r, c: b.cols - 1 - c }; if (g === 90) return { f: b.filas - 1 - c, c: r }; if (g === 270) return { f: c, c: b.cols - 1 - r }; return { f: r, c: c }; }
+  // la posición 1 queda siempre a la izquierda (o arriba, si la fila es vertical): se lee como en castellano
+  function fisica(b, f, c) { var g = +b.giro || 0; if (g === 180) return { r: b.filas - 1 - f, c: c }; if (g === 90) return { r: c, c: b.filas - 1 - f }; if (g === 270) return { r: c, c: f }; return { r: f, c: c }; }
+  function logica(b, r, c) { var g = +b.giro || 0; if (g === 180) return { f: b.filas - 1 - r, c: c }; if (g === 90) return { f: b.filas - 1 - c, c: r }; if (g === 270) return { f: c, c: r }; return { f: r, c: c }; }
   function dims(b) { var g = +b.giro || 0, v = g === 90 || g === 270; return { r: v ? b.cols : b.filas, c: v ? b.filas : b.cols }; }
   function ancho(b) { return dims(b).c * b.cw; }
   function alto(b) { return dims(b).r * b.ch; }

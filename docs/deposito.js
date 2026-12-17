@@ -1897,6 +1897,38 @@
     if (document.hidden) tPausa = setTimeout(function () { escuchas.forEach(function (e) { e.cerrar(); }); escuchas = []; pausado = true; estadoSync('ocupada', 'En pausa (pestaña en segundo plano)'); }, 30000);
     else if (pausado) { pausado = false; conectar(); }
   });
+  // Una sola vez (la hace un usuario que puede editar el layout): antes, en las grillas giradas 180° o 270° la
+  // posición 1 quedaba a la derecha (o abajo). Ahora va siempre a la izquierda (o arriba). Para que cada pallet
+  // siga en su lugar físico, se renumeran las posiciones de esas grillas: categorías, posiciones apagadas,
+  // lo cargado hoy y las asignaciones de las canchas.
+  function numerarIzq() {
+    if (layout.numIzq || !puede('layout') || !fb || !fb.sesion()) return;
+    return fb.get('deposito/layout/numIzq').then(function (ya) {
+      if (ya) { layout.numIzq = 1; guardar('ldDepLayout', layout); return; }
+      var ids = Object.keys(layout.bloques).filter(function (id) { var g = +layout.bloques[id].giro || 0; return g === 180 || g === 270; });
+      var mapas = {}, cambiosPos = {}, n = 0;
+      ids.forEach(function (id) {
+        var b = layout.bloques[id], m = {};
+        for (var f = 0; f < b.filas; f++) for (var c = 0; c < b.cols; c++) m[f + '-' + c] = f + '-' + (b.cols - 1 - c);
+        mapas[id] = m;
+        var re = function (o) { if (!o) return o; var r = {}; Object.keys(o).forEach(function (fc) { r[m[fc] || fc] = o[fc]; }); return r; };
+        b.abc = re(b.abc); b.off = re(b.off);
+        var pre = id + '|', viejos = Object.keys(pos).filter(function (k) { return k.indexOf(pre) === 0; }), nuevos = {};
+        viejos.forEach(function (k) { nuevos[pre + m[k.slice(pre.length)]] = pos[k]; delete pos[k]; cambiosPos[k.replace('|', '~')] = null; });
+        Object.keys(nuevos).forEach(function (k) { pos[k] = nuevos[k]; cambiosPos[k.replace('|', '~')] = limpiar(nuevos[k]); n++; });
+      });
+      layout.numIzq = 1;
+      if (Object.keys(cambiosPos).length) { guardarDia(); subir('patch', 'deposito/dias/' + DIA + '/pos', cambiosPos); }
+      if (ids.length) fb.get('deposito/asig').then(function (a) {
+        if (!a) return; var ch = {};
+        Object.keys(a).forEach(function (k) { var id = k.split('~')[0]; if (mapas[id]) ch[k] = null; });
+        Object.keys(a).forEach(function (k) { var id = k.split('~')[0]; if (mapas[id]) ch[id + '~' + mapas[id][k.slice(id.length + 1)]] = a[k]; });
+        if (Object.keys(ch).length) subir('patch', 'deposito/asig', ch);
+      }).catch(function () {});
+      guardarLayout(); dibujar(); panel();
+      if (ids.length) aviso('Numeración nueva: la posición 1 queda siempre a la izquierda. Se renumeraron ' + ids.length + ' grillas' + (n ? ' y ' + n + ' posiciones cargadas hoy' : '') + '; los pallets siguen en el mismo lugar.');
+    }).catch(function () {});
+  }
   function conectar() {
     escuchas.forEach(function (e) { e.cerrar(); }); escuchas = [];
     if (!fb || !fb.sesion()) { estadoSync('', fb ? 'Solo en este navegador · Entrar' : 'Solo en este navegador'); return; }
@@ -1912,7 +1944,7 @@
         estadoSync('ok', quienSoy());
       }).catch(falla);
     };
-    traerLayout();
+    traerLayout().then(numerarIzq);
     clearInterval(tLayoutVivo);
     tLayoutVivo = setInterval(function () {
       if (document.hidden || !fb.sesion()) return;
