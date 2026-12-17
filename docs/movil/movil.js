@@ -678,9 +678,12 @@
       if (ok[i]) return;
       ts.push({ tipo: 'mov', i: i, de: deFb(m.de), a: deFb(m.a), n: +m.n || 1, v: m.v || '', txt: 'Mover ' + (+m.n || 1) + ' pallet' + ((+m.n || 1) > 1 ? 's' : '') + ' de ' + esc(r.s) + (m.v ? ' (' + vtoHtml(m.v) + ')' : '') + ' de <b>' + esc(nombre(deFb(m.de))) + '</b> a <b>' + esc(nombre(deFb(m.a))) + '</b>' });
     });
+    var encima = {}; // pallets que ya van a esa posición en esta misma lista, para saber en qué nivel queda cada uno
     faltanDe(r).forEach(function (n) {
       var k = sug[n - 1] && existe(sug[n - 1]) ? sug[n - 1] : (destinosPara(r.s)[0] || '');
-      ts.push({ tipo: 'ubicar', pal: n, a: k, txt: 'Guardar el pallet ' + n + ' nuevo en <b>' + (k ? esc(nombre(k)) : 'elegí una posición') + '</b>' });
+      var niv = k ? nivelNuevo(k, encima[k] || 0) : '';
+      if (k) encima[k] = (encima[k] || 0) + 1;
+      ts.push({ tipo: 'ubicar', pal: n, a: k, txt: 'Guardar el pallet <b>' + n + '/' + r.n + '</b> en <b>' + (k ? esc(nombre(k)) : 'elegí una posición') + '</b>' + (niv ? ' · <b>' + niv + '</b>' : '') });
     });
     return ts;
   }
@@ -819,6 +822,14 @@
       Object.keys(estibasLoc).forEach(function (id) { if (!vistos[id] && estibasLoc[id].n && Date.now() - (estibasLoc[id].t || 0) < 15 * 864e5) rs.unshift(estibasLoc[id]); });
       cb(rs.filter(function (r) { return +r.n > Object.keys(r.ing || {}).length; }));
     });
+  }
+  // nivel en el que queda un pallet nuevo en la posición k: va arriba de lo que ya hay (y de los que se guardan antes en la misma tarea)
+  function nivelNuevo(k, antes) {
+    var b = bloqueDe(k); if (!b) return '';
+    var ap = Math.max(1, (pos[k] && pos[k].ap) || b.apil || 1), prof = Math.max(1, b.prof || 1), i = palDe(k) + (antes || 0);
+    if (i >= ap * prof) return '<span style="color:var(--rojo)">la posición ya está llena: elegí otra</span>';
+    var nv = i % ap + 1, nombreNv = nv === 1 ? 'nivel 1 (piso)' : nv === ap ? 'nivel ' + nv + ' (arriba)' : 'nivel ' + nv + ' (medio)';
+    return (prof > 1 ? 'pila ' + (Math.floor(i / ap) + 1) + ', ' : '') + nombreNv;
   }
   function faltanDe(r) { var f = []; for (var i = 1; i <= +r.n; i++) if (!(r.ing && r.ing[i])) f.push(i); return f; }
   function pintarPendientes() {
