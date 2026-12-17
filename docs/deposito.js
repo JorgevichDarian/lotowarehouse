@@ -1897,15 +1897,17 @@
     if (document.hidden) tPausa = setTimeout(function () { escuchas.forEach(function (e) { e.cerrar(); }); escuchas = []; pausado = true; estadoSync('ocupada', 'En pausa (pestaña en segundo plano)'); }, 30000);
     else if (pausado) { pausado = false; conectar(); }
   });
-  // Una sola vez (la hace un usuario que puede editar el layout): antes, en las grillas giradas 180° o 270° la
-  // posición 1 quedaba a la derecha (o abajo). Ahora va siempre a la izquierda (o arriba). Para que cada pallet
+  // Una sola vez (la hace un usuario que puede editar el layout): antes, en las grillas giradas 180° la posición 1
+  // quedaba a la derecha y en las de 90° arriba. Ahora va siempre a la izquierda, y en las verticales abajo. Para que cada pallet
   // siga en su lugar físico, se renumeran las posiciones de esas grillas: categorías, posiciones apagadas,
   // lo cargado hoy y las asignaciones de las canchas.
   function numerarIzq() {
-    if (layout.numIzq || !puede('layout') || !fb || !fb.sesion()) return;
+    if (layout.numIzq === 2 || !puede('layout') || !fb || !fb.sesion()) return;
     return fb.get('deposito/layout/numIzq').then(function (ya) {
-      if (ya) { layout.numIzq = 1; guardar('ldDepLayout', layout); return; }
-      var ids = Object.keys(layout.bloques).filter(function (id) { var g = +layout.bloques[id].giro || 0; return g === 180 || g === 270; });
+      if (ya === 2) { layout.numIzq = 2; guardar('ldDepLayout', layout); return; }
+      // versión 1 (17/12, unos minutos) daba vuelta 180° y 270°; la 2 deja 270° como estaba: se corrige según lo que ya se hizo
+      var girar = ya === 1 ? [90, 270] : [90, 180];
+      var ids = Object.keys(layout.bloques).filter(function (id) { return girar.indexOf(+layout.bloques[id].giro || 0) >= 0; });
       var mapas = {}, cambiosPos = {}, n = 0;
       ids.forEach(function (id) {
         var b = layout.bloques[id], m = {};
@@ -1917,7 +1919,7 @@
         viejos.forEach(function (k) { nuevos[pre + m[k.slice(pre.length)]] = pos[k]; delete pos[k]; cambiosPos[k.replace('|', '~')] = null; });
         Object.keys(nuevos).forEach(function (k) { pos[k] = nuevos[k]; cambiosPos[k.replace('|', '~')] = limpiar(nuevos[k]); n++; });
       });
-      layout.numIzq = 1;
+      layout.numIzq = 2;
       if (Object.keys(cambiosPos).length) { guardarDia(); subir('patch', 'deposito/dias/' + DIA + '/pos', cambiosPos); }
       if (ids.length) fb.get('deposito/asig').then(function (a) {
         if (!a) return; var ch = {};
@@ -1926,7 +1928,7 @@
         if (Object.keys(ch).length) subir('patch', 'deposito/asig', ch);
       }).catch(function () {});
       guardarLayout(); dibujar(); panel();
-      if (ids.length) aviso('Numeración nueva: la posición 1 queda siempre a la izquierda. Se renumeraron ' + ids.length + ' grillas' + (n ? ' y ' + n + ' posiciones cargadas hoy' : '') + '; los pallets siguen en el mismo lugar.');
+      if (ids.length) aviso('Numeración nueva: la posición 1 queda a la izquierda (abajo en las grillas verticales). Se renumeraron ' + ids.length + ' grillas' + (n ? ' y ' + n + ' posiciones cargadas hoy' : '') + '; los pallets siguen en el mismo lugar.');
     }).catch(function () {});
   }
   function conectar() {
