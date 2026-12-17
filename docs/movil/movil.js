@@ -740,6 +740,8 @@
       t: Date.now(), dia: HOY, u: usuario(), bloq: bloqueoDe(c.sku, c.v), cl: claseEst(c.sku),
       neg: m ? m.neg : '', ap: m ? m.ap : '', bp: bultosPallet(c.sku) || '', pi: m ? m.pi : '', bpiso: m ? m.bpiso : '', kg: m ? m.kg : '',
       cond: maestro && maestro.cond ? maestro.cond[c.sku] || '' : '', sug: sug.map(aFb), mov: (rp.mov || []).map(function (m) { return { n: m.n, v: m.v, de: aFb(m.de), a: aFb(m.a) }; }) };
+    if (sug.length) { var b0 = bloqueDe(sug[0]), apPos = b0 ? ((pos[sug[0]] && pos[sug[0]].ap) || b0.apil) : 0;
+      if (apPos && (!+e.ap || apPos < +e.ap)) { if (+e.ap) e.apProd = +e.ap; e.ap = apPos; } }
     fb.encolar('put', 'deposito/estibas/' + id, e);
     estibasLoc[id] = copia(e);
     recDef = { planta: c.planta || '', verif: c.verif || '', recib: c.recib || '' }; guardar('ldDepRecMov', recDef);
@@ -775,7 +777,7 @@
       '<div class="r3">' + cel('', 'VENCIMIENTO', esc(fLarga(e.v))) + cel('pre', 'PREBLOQUEO', e.prebloq ? esc(fLarga(e.prebloq)) : '(a definir)') +
         cel(dB != null && (dB < 0 || e.fres) ? 'bloqueado' : '', 'BLOQUEO', esc(e.bloq ? fLarga(e.bloq) : '–')) + cel('sem', 'SEMANA BLOQUEO', e.bloq ? semanaIso(e.bloq) : '–') + '</div>' +
       '<div class="r4"><div class="pal"><small>PALLET</small><b>' + i + '/' + e.n + '</b></div><div class="lat"><div class="qr">' + (svg || '') + '</div>' + (LOGOS.lt ? '<img src="' + LOGOS.lt + '" alt="Logística Total">' : '') + '</div></div>' +
-      '<div class="r5"><div class="datos">' + cel('', 'APILABILIDAD', esc(e.ap || '–')) + cel('', 'BUL x PALLET', esc(e.bp || '–')) + cel('', 'PISOS', esc(e.pi || '–')) +
+      '<div class="r5"><div class="datos">' + cel('', 'APILABILIDAD', esc(e.ap || '–') + (e.apProd && +e.apProd !== +e.ap ? ' <span style="font-size:2.3mm;font-weight:400">(prod. ' + esc(e.apProd) + ')</span>' : '')) + cel('', 'BUL x PALLET', esc(e.bp || '–')) + cel('', 'PISOS', esc(e.pi || '–')) +
         cel('', 'BUL x PISO', esc(e.bpiso || '–')) + cel('', 'PESO', e.kg ? esc(Number(e.kg).toLocaleString('es-AR')) + ' kg' : '–') + cel('', 'BULTOS ESTIBA', esc(e.b || '–')) + '</div>' +
         '<div class="pos"><small>' + (e.fres ? 'POSICIÓN' : 'POSICIÓN SUGERIDA') + '</small><span class="sug">' + esc(sug || 'a definir') + '</span>' + ([e.l ? 'Lote ' + esc(e.l) : '', e.chofer ? 'Chofer ' + esc(e.chofer) : ''].filter(Boolean).join(' · ')) +
         (e.mov && e.mov.length ? '<div class="mov">Antes de guardar, mover (FEFO): ' + esc(U.textoMov(layout.bloques, e.mov)) + '</div>' : '') + (e.cond ? '<div class="cond">' + esc(e.cond) + '</div>' : '') +
