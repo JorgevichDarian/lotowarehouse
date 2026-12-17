@@ -20,7 +20,7 @@ cerveza/gaseosa). Todo en español rioplatense: código, comentarios, textos de 
 - `docs/index.html` + `docs/deposito.js` (~2200 líneas) + `docs/deposito.css`: web de escritorio (mapa Leaflet,
   posiciones, layout, recepción, ABC, KPIs, usuarios).
 - `docs/movil/` (`movil.js` ~1300 líneas, `sw.js`, manifest): PWA del celular. Pantallas por puesto:
-  verificador (ingreso), autoelevador (tareas, no escanea), pickero (reposición de canchas).
+  verificador (ingreso), autoelevador (tareas y movimientos), pickero (reposición de canchas). Ver "Roles".
 - `docs/ubicar.js` (`window.LTW_UBICAR`): reglas compartidas web/celular para decidir dónde guardar un ingreso,
   la geometría de la grilla y los niveles de la pila. Si cambia una regla, actualizar también la pestaña
   Información de la web (`vistaInfo` en `deposito.js`).
