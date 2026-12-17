@@ -35,7 +35,8 @@ cerveza/gaseosa). Todo en español rioplatense: código, comentarios, textos de 
   de picking conservan su numeración original (ver `fisica()` en `ubicar.js`).
 - Rutas: `deposito/layout`, `deposito/dias/{día}/pos`, `deposito/resumen/{día}`, `deposito/skus`,
   `deposito/maestro`, `deposito/estibas/{id}` (ingresos de planta), `deposito/pedidos/{día}` (reposiciones),
-  `deposito/movimientos/{día}`, `deposito/asig` (SKU de cada frente de cancha), `deposito/conteos`,
+  `deposito/movimientos/{día}`, `deposito/asig` (SKU de cada frente de cancha), `deposito/calles`
+  (SKU dueño de cada carril de almacén, clave `bloque~columna`; se asigna en la web), `deposito/conteos`,
   `deposito/usuarios/{uid}`.
 - Ítems de una posición: `{ s: SKU, p: pallets, v: vencimiento aaaa-mm-dd, l: lote }`, de abajo hacia arriba.
 - El celular escribe con un update multi-ruta en `deposito` (`operar()` en `movil.js`). Las escuchas en vivo
@@ -48,9 +49,14 @@ cerveza/gaseosa). Todo en español rioplatense: código, comentarios, textos de 
   cuando el autoelevador confirma cada paso en "Tareas del autoelevador".
 - Ubicación: de la pared hacia adelante (cada columna es un carril y se llena desde el fondo), FEFO siempre
   (lo de adelante y arriba sale primero), un SKU por carril, litro solo al alero y latas al pulmón de lata.
-  Orden: delante de pallets que vencen igual o después → carril vacío de su espacio definido (`o.espacio`) →
+  Orden: delante de pallets que vencen igual o después → carril vacío asignado al SKU (`o.asignado`) →
   reacomodo del carril (`reac`: sacar a la calle, nuevo al fondo, viejo adelante; en el celular es UNA tarea
   con los pasos en orden) → carril vacío del bloque → respaldo. Detalle en el encabezado de `ubicar.js`.
+- Carriles asignados: un SKU va primero a sus carriles y nunca a un carril asignado a otro SKU. Se asignan en
+  la web (Mapa → tocar una posición → "Carril", o ABC → "Fijar carriles del plan" por grupo de zonas) y se ven
+  con el color "Carriles".
+- Carteles de posición: nombre del bloque, FILA y POS grandes, QR abajo a la izquierda y la clase ABC en un
+  círculo negro (4 por A4, `imprimirCarteles` en `deposito.js`).
 - Para sacar un pallet (reposición) se elige entre los accesibles: el de arriba de la primera posición ocupada
   de cada carril (`accesibles()` en `movil.js`), el que vence primero entre esos.
 - Operaciones de stock encadenadas: `operar()` usa el stock local mientras haya cambios sin enviar en la cola.

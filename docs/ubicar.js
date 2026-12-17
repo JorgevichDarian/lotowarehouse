@@ -8,10 +8,11 @@
 //     quede tapada, y los pasos salen ordenados del fondo hacia la calle.
 //  4. FEFO siempre: lo que queda adelante (y arriba) se saca primero. En orden de preferencia:
 //     a) delante de pallets del mismo SKU que vencen igual o después (sin mover nada);
-//     b) en un carril vacío de su espacio definido, si lo tiene (o.espacio);
+//     b) en un carril vacío de los asignados a ese SKU (o.asignado; en la web: Mapa → carril → SKU asignado);
 //     c) reacomodando uno de sus carriles: se saca a la calle lo que hace falta, lo nuevo va al fondo y lo viejo
 //        vuelve adelante (se elige el carril que menos pallets mueve);
-//     d) en un carril vacío del mismo bloque. No se mezclan SKUs en un carril.
+//     d) en un carril vacío y sin asignar del mismo bloque. No se mezclan SKUs en un carril, y nunca se usa un
+//        carril asignado a otro SKU.
 //  5. Si el SKU no está en el depósito (o no entra en su bloque), se usan las posiciones de respaldo (plan
 //     sugerido / categoría ABC) y se agrupan alrededor de la primera, llenando cada carril desde el fondo.
 (function () {
@@ -22,7 +23,7 @@
     return !b.uso || b.uso === uso;
   }
   function suma(its) { return its.reduce(function (t, i) { return t + (+i.p || 0); }, 0); }
-  // o: { bloques, celdas(b) -> [{f,c,k}], items(k) -> [{s,p,v,l}], cap(k), s, n, v, uso, respaldo: [k], espacio(k) opcional }
+  // o: { bloques, celdas(b) -> [{f,c,k}], items(k) -> [{s,p,v,l}], cap(k), s, n, v, uso, respaldo: [k], asignado(k) opcional: SKU dueño del carril de k o '' }
   // devuelve { dest: [{k,n}], mov: [{n,v,l,de,a}], reac: [{c, sacar: [{k,n,v}], poner: [{k,n,v,nuevo}]}], casa, falta }
   //  · dest: dónde va cada pallet nuevo, del fondo a la calle.
   //  · reac: carriles que hay que reacomodar para cumplir FEFO (sacar a la calle, guardar lo nuevo al fondo y volver
@@ -37,9 +38,11 @@
     var carril = function (b, c) { return o.celdas(b).filter(function (x) { return x.c === c; }).sort(function (p, q) { return q.f - p.f; }); };
     // posiciones donde el autoelevador puede dejar un pallet de este SKU en el carril, del fondo a la calle.
     // [] si el carril tiene otro SKU o si el ingreso vence después que lo que ya está en el carril (rompe FEFO).
+    var dueno = function (k) { return o.asignado ? String(o.asignado(k) || '') : ''; };
     var huecos = function (b, c) {
       var lista = [], minV = '';
       var cel = carril(b, c);
+      if (cel.length && dueno(cel[0].k) && dueno(cel[0].k) !== s) return []; // carril de otro SKU
       for (var i = 0; i < cel.length; i++) {
         var t = tengo(cel[i].k);
         if (t.some(function (x) { return String(x.s) !== s; })) return [];
@@ -114,21 +117,28 @@
       });
     });
     var casa = Object.keys(grupos).map(function (id) { return grupos[id]; }).sort(function (a, b) { return b.pal - a.pal; })[0];
+    // a) delante de lo que ya tiene, en sus carriles (si no rompe FEFO): sin movimientos de más
+    if (casa && n) casa.lanes.slice().sort(function (p, q) { return p - q; }).forEach(function (c) { llenar(casa.b, c); });
+    // a2) carriles vacíos asignados a este SKU (primero los del bloque donde ya está, después el resto)
+    if (o.asignado && resto > 0) {
+      var mias = [];
+      Object.keys(o.bloques).forEach(function (id) {
+        var b = o.bloques[id]; if (!permitido(b, o.uso)) return;
+        columnas(b).forEach(function (c) { var cel = carril(b, c); if (cel.length && dueno(cel[0].k) === s && vacio(b, c)) mias.push({ b: b, c: c }); });
+      });
+      mias.sort(function (p, q) { return (casa && q.b === casa.b) - (casa && p.b === casa.b) || (p.b.id < q.b.id ? -1 : p.b.id > q.b.id ? 1 : 0) || p.c - q.c; })
+        .forEach(function (x) { if (resto > 0) llenar(x.b, x.c); });
+    }
     if (casa && n) {
       var lk = casa.lanes, dLane = function (c) { return Math.min.apply(null, lk.map(function (l) { return Math.abs(l - c); })); };
-      // a) delante de lo que ya tiene, en sus carriles (si no rompe FEFO): sin movimientos de más
-      lk.slice().sort(function (p, q) { return p - q; }).forEach(function (c) { llenar(casa.b, c); });
-      // a2) carriles vacíos que son de su espacio definido (o.espacio(k) dice si la posición está asignada al SKU)
-      if (o.espacio) columnas(casa.b).filter(function (c) { return lk.indexOf(c) < 0 && vacio(casa.b, c) && carril(casa.b, c).some(function (x) { return o.espacio(x.k); }); })
-        .sort(function (p, q) { return dLane(p) - dLane(q) || p - q; }).forEach(function (c) { llenar(casa.b, c); });
       // b) en sus carriles, reacomodando para que lo más viejo quede adelante (el que menos pallets mueve primero)
       while (resto > 0) {
         var op = lk.map(function (c) { return planReac(casa.b, c); }).filter(Boolean).sort(function (p, q) { return p.costo - q.costo; })[0];
         if (!op) break;
         aplicarReac(op);
       }
-      // c) carriles vacíos del mismo bloque, los más cercanos primero
-      columnas(casa.b).filter(function (c) { return lk.indexOf(c) < 0 && vacio(casa.b, c); })
+      // c) carriles vacíos y sin asignar del mismo bloque, los más cercanos primero
+      columnas(casa.b).filter(function (c) { return lk.indexOf(c) < 0 && vacio(casa.b, c) && !dueno(carril(casa.b, c)[0].k); })
         .sort(function (p, q) { return dLane(p) - dLane(q) || p - q; }).forEach(function (c) { llenar(casa.b, c); });
     }
     // 2) sin lugar junto a lo que ya hay (o SKU nuevo): respaldo, agrupado alrededor de la primera posición

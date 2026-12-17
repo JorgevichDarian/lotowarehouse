@@ -170,8 +170,12 @@
   }
   var yo = null;
   var NOMBRE_ROL = { supervisor: 'Supervisor', lider: 'Líder', analista: 'Analista', autoelevador: 'Autoelevadorista', pickero: 'Pickero', verificador: 'Verificador', operario: 'Operario' };
+  // carriles asignados (espacio de cada SKU en el almacén), se asignan en la web: calles['bloque|columna'] = SKU
+  var calles = leer('ldDepCalles', {});
+  function asignadoDe(k) { var p = k.split('|'); return calles[p[0] + '|' + p[1].split('-')[1]] || ''; }
   function cargarDeposito() {
     fb.get('deposito/maestro').then(function (v) { if (v && v.sku) { maestro = v; guardar('ldDepMaestro', v); } }).catch(function () {});
+    fb.get('deposito/calles').then(function (v) { var a = {}; Object.keys(v || {}).forEach(function (k) { a[k.replace('~', '|')] = String(v[k]); }); calles = a; guardar('ldDepCalles', calles); }).catch(function () {});
     Promise.all([fb.get('deposito/layout'), fb.get('deposito/dias/' + HOY), fb.get('deposito/asig'), fb.get('deposito/skus', '&shallow=true')]).then(function (r) {
       if (r[0] && r[0].bloques) { layout = r[0]; guardar('ldDepLayout', layout); }
       var arranque = r[1] && r[1].pos ? Promise.resolve(null) : arrastrarDia();
@@ -313,8 +317,10 @@
   function destinosPara(s, excluir) {
     var uso = usoSku(s), xs = todas().filter(function (x) { return x.k !== excluir && libre(x.k) > 0 && (x.b.tipo === 'cancha' || U.permitido(x.b, uso)); });
     var puntaje = function (x) {
-      var it = itemsDe(x.k), tiene = it.some(function (i) { return i.s === s; }), otro = it.some(function (i) { return i.s !== s; });
+      var it = itemsDe(x.k), tiene = it.some(function (i) { return i.s === s; }), otro = it.some(function (i) { return i.s !== s; }), du = x.b.tipo === 'cancha' ? '' : asignadoDe(x.k);
+      if (du && du !== String(s)) return 9; // carril de otro SKU
       if (tiene && !otro) return 0;
+      if (!it.length && du) return 0.5;
       if (!it.length && asig[x.k] === s) return 1;
       if (!it.length && x.b.tipo !== 'cancha') return 2;
       if (!it.length && !asig[x.k]) return 3;
@@ -1222,7 +1228,7 @@
   }
   // mismo criterio que la web (ubicar.js): litro solo al alero, todo el SKU junto y FEFO desde la fila 1
   function repartir(s, n, v) {
-    var u = U.ubicar({ bloques: layout.bloques, celdas: celdas, items: itemsDe, cap: capDe, s: s, n: n, v: v || '', uso: usoSku(s),
+    var u = U.ubicar({ bloques: layout.bloques, celdas: celdas, items: itemsDe, cap: capDe, s: s, n: n, v: v || '', uso: usoSku(s), asignado: asignadoDe,
       respaldo: destinosPara(s).filter(function (k) { return bloqueDe(k).tipo !== 'cancha'; }) });
     var r = u.dest.slice();
     if (u.falta > 0 && r.length) r[r.length - 1].n += u.falta;
