@@ -229,7 +229,7 @@
   function pintarEstado() {
     var el = document.getElementById('estado'); if (!el) return;
     var n = fb ? fb.pendientes() : 0;
-    el.innerHTML = n ? '<span class="luz no"></span>' + n + ' sin enviar' : estado.err ? '<span class="luz no"></span>Sin conexión' : '<span class="luz"></span>' + esc(yo && yo.nombre ? yo.nombre.split(' ')[0] : usuario()) + (yo && NOMBRE_ROL[yo.rol] ? '<br>' + NOMBRE_ROL[yo.rol] : '');
+    el.innerHTML = n ? '<span class="luz no"></span>' + n + ' sin enviar' : estado.err ? '<span class="luz no"></span>Sin conexión' : '<span class="luz"></span>' + esc(yo && yo.nombre ? yo.nombre.split(' ')[0] : usuario()) + (yo && NOMBRE_ROL[yo.rol] ? '<br>' + ({ autoelevador: 'Autoelevadorista', pickero: 'Pickero', verificador: 'Verificador' }[puesto()] || NOMBRE_ROL[yo.rol]) : '');
   }
   if (fb) { fb.alCambiarCola = pintarEstado; fb.alVencer = function () { aviso('La sesión venció. Volvé a entrar.', 'err'); render(); }; }
   // Refresca la pantalla actual sin perder lo que se está escribiendo.
@@ -850,30 +850,40 @@
     };
   }
 
+  // Qué ve cada uno en el celular: un operario con puesto ve solo lo suyo; supervisores, líderes, analistas
+  // y operarios sin puesto ven todo. El puesto se elige en la web (Usuarios).
+  function puesto() { return yo && yo.rol === 'operario' && yo.puesto ? yo.puesto : ''; }
+  function menuInicio() {
+    var B = {
+      scan: '<button class="mbtn ancho prim" id="b-scan">' + ICON.scan + '<div><b>Escanear QR</b><span>Frente de estiba o cartel de posición</span></div></button>',
+      mapa: '<button class="mbtn" data-ir="mapa">' + ICON.mapa + '<div><b>Ver depósito</b><span>Plano con ocupación y ABC</span></div></button>',
+      buscar: '<button class="mbtn" data-ir="buscar">' + ICON.buscar + '<div><b>Buscar SKU</b><span>Dónde está y cuánto hay</span></div></button>',
+      ingreso: '<button class="mbtn prim" data-ir="ingreso">' + ICON.ingreso + '<div><b>Ingreso</b><span>Recibir pallets y ubicarlos</span></div></button>',
+      abastecer: '<button class="mbtn" data-ir="abastecer">' + ICON.abast + '<div><b>Reposición de canchas <i class="badge" id="bdg-conf" hidden></i></b><span>Pickero: pedir y confirmar llegada</span></div></button>',
+      tareas: '<button class="mbtn" data-ir="tareas">' + ICON.rot + '<div><b>Tareas autoelevador <i class="badge" id="bdg-ped" hidden></i></b><span>Reposiciones e ingresos, sin escanear</span></div></button>'
+    };
+    var orden = { autoelevador: ['tareas', 'mapa', 'buscar'], pickero: ['abastecer', 'buscar', 'mapa'], verificador: ['ingreso', 'scan', 'mapa', 'buscar'] }[puesto()] || ['scan', 'mapa', 'buscar', 'ingreso', 'abastecer', 'tareas'];
+    var h = orden.map(function (k) { return B[k]; });
+    if (puesto() && orden[0] !== 'scan') h[0] = h[0].replace('class="mbtn"', 'class="mbtn ancho prim"').replace('class="mbtn prim"', 'class="mbtn ancho prim"');
+    return '<div class="menu">' + h.join('') + '</div>';
+  }
   function pInicio() {
     var r = resumen(), p = pct(r.pal, r.cap);
     var lista = Object.keys(movs).map(function (id) { return movs[id]; }).sort(function (a, b) { return b.t - a.t; }).slice(0, 12);
     var nom = { ingreso: 'Ingreso', mover: 'Mov.', abast: 'Abast.', conteo: 'Conteo' };
     $app.innerHTML = barra('Depósito CD Neuquén') + '<div class="cuerpo">' +
       '<div class="ocup"><div class="big">' + p.toLocaleString('es-AR') + '%</div><div class="med"><i style="width:' + Math.min(100, p) + '%"></i></div><span>' + r.pal + ' de ' + r.cap + ' pallets · ' + r.posOc + ' de ' + r.posT + ' posiciones</span></div>' +
-      '<div class="menu">' +
-      '<button class="mbtn ancho prim" id="b-scan">' + ICON.scan + '<div><b>Escanear QR</b><span>Frente de estiba o cartel de posición</span></div></button>' +
-      '<button class="mbtn" data-ir="mapa">' + ICON.mapa + '<div><b>Ver depósito</b><span>Plano con ocupación y ABC</span></div></button>' +
-      '<button class="mbtn" data-ir="buscar">' + ICON.buscar + '<div><b>Buscar SKU</b><span>Dónde está y cuánto hay</span></div></button>' +
-      '<button class="mbtn prim" data-ir="ingreso">' + ICON.ingreso + '<div><b>Ingreso</b><span>Recibir pallets y ubicarlos</span></div></button>' +
-      '<button class="mbtn" data-ir="abastecer">' + ICON.abast + '<div><b>Reposición de canchas <i class="badge" id="bdg-conf" hidden></i></b><span>Pickero: pedir y confirmar llegada</span></div></button>' +
-      '<button class="mbtn" data-ir="tareas">' + ICON.rot + '<div><b>Tareas autoelevador <i class="badge" id="bdg-ped" hidden></i></b><span>Reposiciones e ingresos, sin escanear</span></div></button>' +
-      '</div>' +
+      menuInicio() +
       '<div class="tarj"><h2>Movimientos de hoy</h2>' + (lista.length ? '<ul class="movs">' + lista.map(function (m) {
         var txt = m.tipo === 'conteo' ? esc(nombre(m.a)) + (m.ok ? ' · coincide' : ' · <b>con diferencias</b>')
           : m.tipo === 'ingreso' ? esc(m.s) + ' ×' + m.p + ' → ' + (m.a || []).map(function (x) { return esc(nombre(x[0])); }).join(', ')
             : esc(m.s) + ' ×' + m.p + ' · ' + esc(nombre(m.de)) + ' → ' + esc(nombre(m.a));
         return '<li><span class="tipo ' + m.tipo + '">' + (nom[m.tipo] || m.tipo) + '</span><span>' + txt + '</span><span class="hora">' + hora(m.t) + '<br>' + esc(m.u) + '</span></li>';
       }).join('') + '</ul>' : '<p class="sub">Todavía no hay movimientos hoy.</p>') + '</div>' +
-      '<div class="tarj"><h3>Otras herramientas</h3><div class="fila"><button class="btn sec peq" data-ir="vencimientos">Vencimientos (FEFO)</button><button class="btn sec peq" data-ir="inventario">Inventario rotativo</button><button class="btn sec peq" data-ir="mover">Mover a mano</button></div></div>' +
+      (!puesto() || puesto() === 'verificador' ? '<div class="tarj"><h3>Otras herramientas</h3><div class="fila"><button class="btn sec peq" data-ir="vencimientos">Vencimientos (FEFO)</button><button class="btn sec peq" data-ir="inventario">Inventario rotativo</button>' + (puesto() ? '' : '<button class="btn sec peq" data-ir="mover">Mover a mano</button>') + '</div></div>' : '') +
       '<button class="btn sec" id="salir">Salir (' + esc(usuario()) + ')</button></div>';
     pintarBadge();
-    document.getElementById('b-scan').onclick = escanearAlgo;
+    var bsc = document.getElementById('b-scan'); if (bsc) bsc.onclick = escanearAlgo;
     document.getElementById('salir').onclick = function () { escuchas.forEach(function (e) { e.cerrar(); }); fb.salir(); yo = null; render(); };
   }
 
