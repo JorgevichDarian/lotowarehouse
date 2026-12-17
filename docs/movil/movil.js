@@ -167,7 +167,7 @@
     });
   }
   var yo = null;
-  var NOMBRE_ROL = { supervisor: 'Supervisor', lider: 'Líder', analista: 'Analista', operario: 'Operario' };
+  var NOMBRE_ROL = { supervisor: 'Supervisor', lider: 'Líder', analista: 'Analista', autoelevador: 'Autoelevadorista', pickero: 'Pickero', verificador: 'Verificador', operario: 'Operario' };
   function cargarDeposito() {
     fb.get('deposito/maestro').then(function (v) { if (v && v.sku) { maestro = v; guardar('ldDepMaestro', v); } }).catch(function () {});
     Promise.all([fb.get('deposito/layout'), fb.get('deposito/dias/' + HOY), fb.get('deposito/asig'), fb.get('deposito/skus', '&shallow=true')]).then(function (r) {
@@ -856,7 +856,8 @@
 
   // Qué ve cada uno en el celular: un operario con puesto ve solo lo suyo; supervisores, líderes, analistas
   // y operarios sin puesto ven todo. El puesto se elige en la web (Usuarios).
-  function puesto() { return yo && yo.rol === 'operario' && yo.puesto ? yo.puesto : ''; }
+  // el rol ya es el puesto (autoelevador, pickero, verificador); los usuarios viejos "operario" usan su campo puesto
+  function puesto() { if (!yo) return ''; if (yo.rol === 'autoelevador' || yo.rol === 'pickero' || yo.rol === 'verificador') return yo.rol; return yo.rol === 'operario' && yo.puesto ? yo.puesto : ''; }
   function menuInicio() {
     var B = {
       scan: '<button class="mbtn ancho prim" id="b-scan">' + ICON.scan + '<div><b>Escanear QR</b><span>Frente de estiba o cartel de posición</span></div></button>',

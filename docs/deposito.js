@@ -57,7 +57,10 @@
     supervisor: { nombre: 'Supervisor', d: 'Todo: posiciones, layout, categorías, SKUs y gestión de usuarios.', editar: 1, layout: 1, abc: 1, skus: 1, usuarios: 1 },
     lider: { nombre: 'Líder', d: 'Posiciones, layout, alineación, categorías y lista de SKUs.', editar: 1, layout: 1, abc: 1, skus: 1 },
     analista: { nombre: 'Analista', d: 'Posiciones, categorías A/B/C, lista de SKUs y reportes. No cambia el layout.', editar: 1, abc: 1, skus: 1 },
-    operario: { nombre: 'Operario', d: 'Opera desde la app del celular (ingresos, rotación, abastecimiento, conteos). En la web solo mira.' }
+    autoelevador: { nombre: 'Autoelevadorista', d: 'Solo celular: ve sus tareas (reposiciones e ingresos) y confirma con "Listo, lo dejé". No escanea nada.', cel: 1 },
+    pickero: { nombre: 'Pickero', d: 'Solo celular: pide reposición de su cancha y confirma lo que llega.', cel: 1 },
+    verificador: { nombre: 'Verificador', d: 'Solo celular: ingresos, frentes de estiba, vencimientos e inventario.', cel: 1 },
+    operario: { nombre: 'Operario (viejo)', d: 'Rol anterior: elegí Autoelevadorista, Pickero o Verificador.', cel: 1, viejo: 1 }
   };
   // puesto de un operario: decide qué le muestra la app del celular (los demás roles ven todo)
   var PUESTOS = { autoelevador: 'Autoelevadorista', pickero: 'Pickero', verificador: 'Verificador' };
@@ -1994,7 +1997,7 @@
       var dep = r[0], lt = r[1];
       if (dep && dep.activo !== false && ROLES[dep.rol]) {
         yo = { uid: s.uid, usuario: s.usuario, nombre: dep.nombre || s.usuario, rol: dep.rol, puesto: dep.puesto || '' };
-        if (yo.rol === 'operario') { cartelSinWeb('operario'); fb.salir(); yo = null; estadoSync('', 'Solo en este navegador · Entrar'); aplicarPermisos(); return false; }
+        if (ROLES[yo.rol].cel) { cartelSinWeb('operario'); fb.salir(); yo = null; estadoSync('', 'Solo en este navegador · Entrar'); aplicarPermisos(); return false; }
       }
       else if (!dep && lt && lt.rol === 'modulador') {
         yo = { uid: s.uid, usuario: s.usuario, nombre: lt.nombre || s.usuario, rol: 'supervisor' };
@@ -2011,7 +2014,7 @@
   function cartelSinWeb(tipo) {
     var nom = yo && yo.nombre ? yo.nombre.split(' ')[0] : '', P = { autoelevador: 'Autoelevadorista', pickero: 'Pickero', verificador: 'Verificador' };
     var t = tipo === 'operario'
-      ? ['Esta pantalla no es para tu puesto', (nom ? nom + ', tu' : 'Tu') + ' usuario es de <b>Operario' + (yo && P[yo.puesto] ? ' · ' + P[yo.puesto] : '') + '</b>. LoToWarehouse en la computadora es para supervisores, líderes y analistas.<br><br>Lo tuyo está en la <b>app del celular</b>: entrá desde el teléfono con el mismo usuario y contraseña.']
+      ? ['Esta pantalla no es para tu puesto', (nom ? nom + ', tu' : 'Tu') + ' usuario es de <b>' + (yo && ROLES[yo.rol] && !ROLES[yo.rol].viejo ? ROLES[yo.rol].nombre : 'Operario' + (yo && P[yo.puesto] ? ' · ' + P[yo.puesto] : '')) + '</b>. LoToWarehouse en la computadora es para supervisores, líderes y analistas.<br><br>Lo tuyo está en la <b>app del celular</b>: entrá desde el teléfono con el mismo usuario y contraseña.']
       : tipo === 'desactivado' ? ['Tu usuario está desactivado', 'No tenés acceso al depósito. Si es un error, pedile a un supervisor que te reactive.']
       : ['Tu usuario no tiene acceso al depósito', 'Todavía no te dieron de alta en LoToWarehouse. Pedile a un supervisor que te cree el usuario con tu rol.'];
     var d = document.getElementById('cartel-sin-web') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'cartel-sin-web' }));
@@ -2130,28 +2133,26 @@
       .sort(function (a, b) { return (a.activo === false) - (b.activo === false) || Object.keys(ROLES).indexOf(a.rol) - Object.keys(ROLES).indexOf(b.rol) || String(a.nombre).localeCompare(b.nombre); });
     var cuenta = {}; lista.forEach(function (u) { if (u.activo !== false) cuenta[u.rol] = (cuenta[u.rol] || 0) + 1; });
     el.innerHTML = '<div>' +
-      '<div class="cifras">' + Object.keys(ROLES).map(function (r) { return '<div class="cifra"><b>' + (cuenta[r] || 0) + '</b><span>' + (cuenta[r] === 1 ? ROLES[r].nombre : { supervisor: 'Supervisores', lider: 'Líderes', analista: 'Analistas', operario: 'Operarios' }[r]) + ' activos'.slice(0, cuenta[r] === 1 ? 0 : 8) + '</span></div>'; }).join('') + '</div>' +
-      '<div class="cols2"><div class="caja-b"><h2>Usuarios del depósito</h2><div class="tabla-caja"><table class="stack"><thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Puesto (celular)</th><th>Último movimiento</th><th>Estado</th></tr></thead><tbody>' +
+      '<div class="cifras">' + Object.keys(ROLES).filter(function (r) { return !ROLES[r].viejo || cuenta[r]; }).map(function (r) { return '<div class="cifra"><b>' + (cuenta[r] || 0) + '</b><span>' + (cuenta[r] === 1 ? ROLES[r].nombre : ({ supervisor: 'Supervisores', lider: 'Líderes', analista: 'Analistas', autoelevador: 'Autoelevadoristas', pickero: 'Pickeros', verificador: 'Verificadores', operario: 'Operarios (viejo)' }[r])) + ' activos'.slice(0, cuenta[r] === 1 ? 0 : 8) + '</span></div>'; }).join('') + '</div>' +
+      '<div class="cols2"><div class="caja-b"><h2>Usuarios del depósito</h2><div class="tabla-caja"><table class="stack"><thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Último movimiento</th><th>Estado</th></tr></thead><tbody>' +
       (lista.length ? lista.map(function (u) {
         var esYo = yo && u.uid === yo.uid;
         return '<tr' + (u.activo === false ? ' style="opacity:.55"' : '') + '><td><b>' + esc(u.nombre) + '</b>' + (esYo ? ' <span class="chip">vos</span>' : '') + '</td><td>' + esc(u.usuario) + '</td>' +
-          '<td><select class="inp" data-rol="' + esc(u.uid) + '"' + (esYo ? ' disabled title="No podés cambiar tu propio rol"' : '') + '>' + Object.keys(ROLES).map(function (r) { return '<option value="' + r + '"' + (u.rol === r ? ' selected' : '') + '>' + ROLES[r].nombre + '</option>'; }).join('') + '</select></td>' +
-          '<td>' + (u.rol === 'operario' ? '<select class="inp" data-puesto="' + esc(u.uid) + '"><option value="">Todo</option>' + Object.keys(PUESTOS).map(function (k) { return '<option value="' + k + '"' + (u.puesto === k ? ' selected' : '') + '>' + PUESTOS[k] + '</option>'; }).join('') + '</select>' : '<span class="sub">Ve todo</span>') + '</td>' +
+          '<td><select class="inp" data-rol="' + esc(u.uid) + '"' + (esYo ? ' disabled title="No podés cambiar tu propio rol"' : '') + '>' + Object.keys(ROLES).filter(function (r) { return !ROLES[r].viejo || u.rol === r; }).map(function (r) { return '<option value="' + r + '"' + (u.rol === r ? ' selected' : '') + '>' + ROLES[r].nombre + '</option>'; }).join('') + '</select></td>' +
           '<td>' + (ultMov[u.usuario] ? new Date(ultMov[u.usuario]).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '<span class="sub">—</span>') + '</td>' +
           '<td>' + (esYo ? 'Activo' : '<button type="button" class="btn ' + (u.activo === false ? 'sec' : 'malo') + ' chico" data-act="' + esc(u.uid) + '">' + (u.activo === false ? 'Reactivar' : 'Desactivar') + '</button>') + '</td></tr>';
-      }).join('') : '<tr><td colspan="6" class="sub">Todavía no hay usuarios.</td></tr>') + '</tbody></table></div>' +
+      }).join('') : '<tr><td colspan="5" class="sub">Todavía no hay usuarios.</td></tr>') + '</tbody></table></div>' +
       '<p class="nota">Desactivar corta el acceso al depósito (web y celular) sin borrar la cuenta. Los movimientos que hizo quedan registrados.</p></div>' +
       '<div><form class="caja-b" id="u-form"><h2>Nuevo usuario</h2>' +
       '<label class="campo">Nombre y apellido<input id="u-nombre" required></label>' +
       '<div class="grid2"><label class="campo">Usuario<input id="u-usuario" required autocapitalize="none" autocomplete="off" placeholder="ej. jperez"></label>' +
       '<label class="campo">Contraseña inicial<input id="u-clave" required minlength="6" autocomplete="new-password" placeholder="6 caracteres o más"></label></div>' +
-      '<label class="campo">Rol<select id="u-rol">' + Object.keys(ROLES).map(function (r) { return '<option value="' + r + '"' + (r === 'operario' ? ' selected' : '') + '>' + ROLES[r].nombre + '</option>'; }).join('') + '</select></label>' +
-      '<label class="campo" id="u-puesto-c">Puesto (qué ve en el celular)<select id="u-puesto"><option value="">Todo</option>' + Object.keys(PUESTOS).map(function (k) { return '<option value="' + k + '">' + PUESTOS[k] + '</option>'; }).join('') + '</select></label>' +
-      '<p class="nota" id="u-desc">' + esc(ROLES.operario.d) + '</p><p class="error" id="u-err" style="color:var(--rojo);font-weight:600"></p>' +
+      '<label class="campo">Rol<select id="u-rol">' + Object.keys(ROLES).filter(function (r) { return !ROLES[r].viejo; }).map(function (r) { return '<option value="' + r + '"' + (r === 'pickero' ? ' selected' : '') + '>' + ROLES[r].nombre + '</option>'; }).join('') + '</select></label>' +
+      '<p class="nota" id="u-desc">' + esc(ROLES.pickero.d) + '</p><p class="error" id="u-err" style="color:var(--rojo);font-weight:600"></p>' +
       '<button class="btn prim">Crear usuario</button>' +
       '<p class="nota">Si el usuario ya existe en LoToDeliver (por ejemplo un chofer), poné su contraseña actual y queda habilitado en el depósito con su misma cuenta.</p></form>' +
       '<div class="caja-b"><h2>Qué puede hacer cada rol</h2><table><thead><tr><th>Rol</th><th>Puede</th></tr></thead><tbody>' +
-      Object.keys(ROLES).map(function (r) { return '<tr><td><b>' + ROLES[r].nombre + '</b></td><td>' + esc(ROLES[r].d) + '</td></tr>'; }).join('') +
+      Object.keys(ROLES).filter(function (r) { return !ROLES[r].viejo; }).map(function (r) { return '<tr><td><b>' + ROLES[r].nombre + '</b></td><td>' + esc(ROLES[r].d) + '</td></tr>'; }).join('') +
       '</tbody></table><p class="nota">Todos los roles usan la app del celular. Las contraseñas no se pueden ver ni cambiar desde acá: para una nueva, desactivá el usuario y creá otro.</p></div></div></div></div>';
     el.querySelectorAll('[data-rol]').forEach(function (s2) {
       s2.onchange = function () {
@@ -2170,18 +2171,11 @@
         if (nuevo) hacer(); else confirmar(b.closest('td'), '¿Desactivar a ' + u.nombre + '? Deja de poder entrar al depósito.', hacer);
       };
     });
-    el.querySelectorAll('[data-puesto]').forEach(function (s3) {
-      s3.onchange = function () {
-        var uid = s3.dataset.puesto, antes = usuarios[uid].puesto || '';
-        fb.patch('deposito/usuarios/' + uid, { puesto: s3.value || null }).then(function () { usuarios[uid].puesto = s3.value; aviso(usuarios[uid].nombre + ': en el celular ve ' + (s3.value ? 'lo de ' + PUESTOS[s3.value] : 'todo') + '.'); },
-          function (e) { s3.value = antes; aviso('No se pudo cambiar el puesto: ' + e.message); });
-      };
-    });
-    document.getElementById('u-rol').onchange = function (e) { document.getElementById('u-desc').textContent = ROLES[e.target.value].d; document.getElementById('u-puesto-c').hidden = e.target.value !== 'operario'; };
+    document.getElementById('u-rol').onchange = function (e) { document.getElementById('u-desc').textContent = ROLES[e.target.value].d; };
     document.getElementById('u-form').onsubmit = function (e) {
       e.preventDefault();
       var nombre = document.getElementById('u-nombre').value.trim(), usuario = document.getElementById('u-usuario').value.trim().toLowerCase(),
-        clave = document.getElementById('u-clave').value, rol = document.getElementById('u-rol').value, puesto = rol === 'operario' ? document.getElementById('u-puesto').value : '', err = document.getElementById('u-err');
+        clave = document.getElementById('u-clave').value, rol = document.getElementById('u-rol').value, err = document.getElementById('u-err');
       err.textContent = '';
       if (!/^[a-z0-9._-]{3,}$/.test(usuario)) { err.textContent = 'El usuario va en minúsculas, sin espacios ni @ (al menos 3 letras).'; return; }
       var btn = e.target.querySelector('button.prim'); btn.disabled = true; btn.textContent = 'Creando…';
@@ -2189,7 +2183,7 @@
         if (x.codigo === 'EMAIL_EXISTS' || /existe/.test(x.message)) return fb.uidDe(usuario, clave).catch(function () { throw new Error('Ese usuario ya existe y la contraseña no coincide. Poné su contraseña actual.'); });
         throw x;
       }).then(function (c) {
-        var dato = { nombre: nombre, usuario: LTFirebase.usuarioDe(c.mail), rol: rol, activo: true, alta: fb.AHORA, altaPor: yo ? yo.usuario : '' }; if (puesto) dato.puesto = puesto;
+        var dato = { nombre: nombre, usuario: LTFirebase.usuarioDe(c.mail), rol: rol, activo: true, alta: fb.AHORA, altaPor: yo ? yo.usuario : '' };
         return fb.put('deposito/usuarios/' + c.uid, dato).then(function () { usuarios[c.uid] = Object.assign({}, dato, { alta: Date.now() }); });
       }).then(function () {
         aviso('Usuario ' + usuario + ' creado como ' + ROLES[rol].nombre + '. Entra con esa contraseña en la web o en el celular.');
