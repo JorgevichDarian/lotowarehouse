@@ -100,7 +100,9 @@
   }
   // Lee de Firebase las posiciones involucradas (por si otro las cambió recién) y aplica `cambiar`.
   function operar(claves, cambiar, mov) {
-    var leerTodas = fb && fb.sesion() && navigator.onLine !== false
+    // Si quedan cambios sin enviar (por ejemplo, el paso anterior de una tarea encadenada), lo local es lo más nuevo:
+    // leer de Firebase traería el stock de antes de ese cambio y lo pisaría.
+    var leerTodas = fb && fb.sesion() && navigator.onLine !== false && !fb.pendientes()
       ? Promise.all(claves.map(function (k) { return fb.get('deposito/dias/' + HOY + '/pos/' + aFb(k)).catch(function () { return undefined; }); }))
       : Promise.resolve(claves.map(function () { return undefined; }));
     return leerTodas.then(function (frescas) {
@@ -118,7 +120,7 @@
       delete mov.asig;
       if (mov.tipo === 'conteo') claves.forEach(function (k) { conteos[k] = { t: mov.t, u: mov.u }; upd['conteos/' + aFb(k)] = conteos[k]; });
       guardarLocal();
-      if (fb && fb.sesion()) fb.encolar('patch', 'deposito', upd).then(estadoCola);
+      if (fb && fb.sesion()) return fb.encolar('patch', 'deposito', upd).then(function () { estadoCola(); return mov; });
       return mov;
     });
   }
@@ -351,7 +353,7 @@
     var cap = document.createElement('div'); cap.className = 'scan';
     cap.innerHTML = '<div class="scan-top"><b>' + esc(titulo) + '</b><button class="btn sec peq" data-x>Cancelar</button></div>' +
       '<video playsinline muted autoplay></video><div class="scan-marco"></div>' +
-      '<div class="scan-pie">' + (opc.plano ? '<button class="btn sec peq" data-plano>Elegir en el plano</button>' : '') + '<button class="btn sec peq" data-man>Escribir el código</button></div>';
+      '<div class="scan-pie">' + (opc.plano ? '<button class="btn sec peq" data-plano>' + esc(opc.planoTxt || 'Elegir en el plano') + '</button>' : '') + '<button class="btn sec peq" data-man>Escribir el código</button></div>';
     document.body.appendChild(cap);
     var video = cap.querySelector('video'), stream = null, vivo = true, det = null;
     var cv = document.createElement('canvas'), c2 = cv.getContext('2d', { willReadFrequently: true });
@@ -389,14 +391,14 @@
     escanear(titulo, function (t) {
       var c = leerCodigo(t);
       if (!c || c.tipo !== 'pos' || !existe(c.k)) { aviso('Escaneá el cartel QR de una posición.', 'err'); return; }
-      alElegir(c.k);
+      alElegir(c.k, true); // true: se escaneó el cartel (no se eligió en el plano)
     }, { plano: function () { elegirPosicion(titulo, opciones, alElegir); } });
   }
   function escanearAlgo() {
     escanear('Escaneá un frente de estiba o una posición', function (t) {
       var c = leerCodigo(t);
       if (!c) return aviso('Ese QR no es de LoToWarehouse.', 'err');
-      if (c.tipo === 'pos') { if (!existe(c.k)) return aviso('Esa posición no está en el layout.', 'err'); return hojaPosicion(c.k); }
+      if (c.tipo === 'pos') { if (!existe(c.k)) return aviso('Esa posición no está en el layout.', 'err'); return hojaPosicion(c.k, true); }
       if (c.tipo === 'estiba') return hojaEstiba(c);
       ir('buscar', { sku: c.s });
     });
@@ -419,10 +421,10 @@
         (viejos.length ? '<div class="alerta"><b>FEFO:</b> hay ' + viejos.reduce(function (t, x) { return t + (+x.i.p || 0); }, 0) + ' pallets más viejos de este SKU (vto ' + esc(fdia(viejos[0].i.v)) + ' en ' + esc(nombre(viejos[0].k)) + '). Esos salen primero.</div>' : '') +
         (ing ? '<p class="sub">Este pallet está en <b>' + esc(nombre(ing)) + '</b>.</p>' : donde.length ? '<p class="sub">Hay pallets de este SKU y vencimiento en: ' + donde.slice(0, 4).map(function (k) { return '<b>' + esc(nombre(k)) + '</b>'; }).join(', ') + '</p>' : '<p class="sub">Todavía no está ubicado en el depósito.</p>') +
         '<p class="sub" style="margin:12px 0 6px"><b>¿Qué querés hacer con este pallet?</b></p><div class="acciones">' +
-        (!ing ? '<button class="btn prim" data-a="guardar">Guardarlo en una posición' + (sugK ? '<small>Sugerida: ' + esc(nombre(sugK)) + '</small>' : '') + '</button>' : '') +
-        peds.map(function (p) { return '<button class="btn ' + (ing ? 'prim' : 'sec') + '" data-ped="' + p.id + '">Llevarlo a ' + esc(nombre(deFb(p.k))) + '<small>Pedido de ' + esc(p.nom || p.u) + ' · ' + haceMin(p.t) + '</small></button>'; }).join('') +
-        ((ing || donde.length) ? '<button class="btn ' + (ing && !peds.length ? 'prim' : 'sec') + '" data-a="mover">Moverlo a otra posición<small>Rotar o reubicar: escaneás el destino</small></button>' : '') +
-        ((ing || donde.length) && !peds.length ? '<button class="btn sec" data-a="cancha">Llevarlo a una cancha<small>Reponer un frente de picking</small></button>' : '') +
+        (!ing && permite('guardar') ? '<button class="btn prim" data-a="guardar">Guardarlo en una posición' + (sugK ? '<small>Sugerida: ' + esc(nombre(sugK)) + '</small>' : '') + '</button>' : '') +
+        (permite('tareas') ? peds : []).map(function (p) { return '<button class="btn ' + (ing ? 'prim' : 'sec') + '" data-ped="' + p.id + '">Llevarlo a ' + esc(nombre(deFb(p.k))) + '<small>Pedido de ' + esc(p.nom || p.u) + ' · ' + haceMin(p.t) + '</small></button>'; }).join('') +
+        ((ing || donde.length) && permite('mover') ? '<button class="btn ' + (ing && !peds.length ? 'prim' : 'sec') + '" data-a="mover">Moverlo a otra posición<small>Rotar o reubicar: escaneás el destino</small></button>' : '') +
+        ((ing || donde.length) && !peds.length && permite('abast') ? '<button class="btn sec" data-a="cancha">Llevarlo a una cancha<small>Reponer un frente de picking</small></button>' : '') +
         ((ing || donde.length) ? '<button class="btn sec" data-a="mapa">Ver en el plano</button>' : '') + '<button class="btn sec" data-a="cerrar">Cerrar</button></div>';
       abrirHoja(h);
       var sug = (reg.sug || []).map(deFb).filter(existe);
@@ -522,7 +524,36 @@
   function origenPedido(p) {
     var res = {};
     listaPedidos(['curso', 'llego']).forEach(function (q) { if (q.id !== p.id && q.de) { var kk = deFb(q.de) + '#' + q.s + '#' + (q.v || ''); res[kk] = (res[kk] || 0) + (+q.n || 1); } });
-    return origenesDe(p.s).filter(function (o) { return (+o.i.p || 0) - (res[o.k + '#' + p.s + '#' + (o.i.v || '')] || 0) > 0; })[0] || null;
+    return mejorOrigen(p.s, res);
+  }
+  // Pallets que el autoelevador saca sin mover nada: en piso, el de arriba de la primera posición ocupada de cada
+  // carril (desde la calle); en rack, el de arriba de cada posición. Ordenados por vencimiento (FEFO).
+  function accesibles(s) {
+    var r = [];
+    bloques().forEach(function (b) {
+      if (b.tipo === 'cancha') return;
+      var cols = {}; celdas(b).forEach(function (x) { (cols[x.c] = cols[x.c] || []).push(x); });
+      Object.keys(cols).forEach(function (c) {
+        var carril = cols[c].sort(function (p, q) { return p.f - q.f; }).filter(function (x) { return palDe(x.k) > 0; });
+        (b.tipo === 'rack' ? carril : carril.slice(0, 1)).forEach(function (x) {
+          var it = itemsDe(x.k).filter(function (i) { return +i.p > 0; }), arriba = it[it.length - 1];
+          if (arriba && arriba.s === s) r.push({ k: x.k, i: arriba });
+        });
+      });
+    });
+    return r.sort(function (a, b) { return (a.i.v || '9999') < (b.i.v || '9999') ? -1 : (a.i.v || '9999') > (b.i.v || '9999') ? 1 : 0; });
+  }
+  // de dónde sacar un SKU: el accesible que vence primero (descontando lo reservado por otros pedidos). Solo si no
+  // hay ninguno accesible se cae al que vence primero aunque esté tapado (y la tarea avisa qué bajar antes).
+  function mejorOrigen(s, res) {
+    res = res || {};
+    var hay = function (o) { return (+o.i.p || 0) - (res[o.k + '#' + s + '#' + (o.i.v || '')] || 0) > 0; };
+    return accesibles(s).filter(hay)[0] || origenesDe(s).filter(hay)[0] || null;
+  }
+  // aviso FEFO: hay pallets más viejos que el elegido pero tapados (quedaron mal estibados)
+  function tapadosMasViejos(s, o) {
+    if (!o || !o.i.v) return null;
+    return origenesDe(s).filter(function (x) { return x.i.v && x.i.v < o.i.v; })[0] || null;
   }
   function guardarPedido(p) { p._m = Date.now(); pedidos[p.id] = p; if (fb && fb.sesion()) fb.encolar('put', 'deposito/pedidos/' + HOY + '/' + p.id, p); else p.local = 1; }
   function cambiarPedido(p, cambios) { Object.assign(p, cambios); p._m = Date.now(); pedidos[p.id] = p; if (fb && fb.sesion()) fb.encolar('patch', 'deposito/pedidos/' + HOY + '/' + p.id, cambios); }
@@ -538,24 +569,27 @@
   function origenesDe(s) { return stockSku(s).filter(function (o) { return !esCancha(o.k); }); }
   function haceMin(t) { var m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'recién' : m < 60 ? 'hace ' + m + ' min' : 'hace ' + Math.floor(m / 60) + ' h ' + (m % 60) + ' min'; }
   // pickero: escanea el frente vacío y dice qué SKU necesita
-  function hojaPedir(k) {
+  function hojaPedir(k, escaneado) {
     var s0 = asig[k] || skuDeFrente(k) || '', yaPedido = pendientesPara().filter(function (p) { return deFb(p.k) === k; })[0];
     var llegando = listaPedidos(['curso', 'llego']).filter(function (p) { return deFb(p.k) === k; }).sort(function (a, b) { return a.est === 'llego' ? -1 : 1; })[0];
     abrirHoja('<h2>Pedir reposición</h2><p class="sub">' + esc(nombre(k)) + ' · tiene ' + palDe(k) + ' de ' + capDe(k) + ' pallets</p>' +
       (yaPedido ? '<div class="alerta">Ya hay un pedido de ' + esc(yaPedido.s) + ' para este frente (' + haceMin(yaPedido.t) + ', ' + (yaPedido.est === 'curso' ? 'lo está llevando ' + esc(yaPedido.uk) : 'pendiente') + ').</div>' : '') +
-      (llegando ? '<button class="btn prim" id="pd-conf" style="margin-bottom:10px">Confirmar llegada de ' + esc(llegando.s) + '<small>Escaneás el frente del pallet que llegó</small></button>' : '') +
+      (llegando ? '<div class="tarj"><b>' + (llegando.est === 'llego' ? 'Ya te dejaron ' : 'Está en camino ') + esc(llegando.s) + '</b> · ' + esc(desc(llegando.s)) +
+        '<button class="btn prim" id="pd-conf" style="margin-top:8px">Confirmar llegada<small>Paso 2 de 2: escaneá el QR del pallet</small></button>' +
+        '<button class="btn sec peq" id="pd-otro" style="margin-top:8px">Pedir otro SKU para este frente</button></div><div id="pd-form" hidden>' : '<div id="pd-form">') +
       '<label class="campo">¿Qué SKU necesitás?<input id="pd-s" inputmode="numeric" value="' + esc(s0) + '" list="pd-dl"></label><datalist id="pd-dl">' + (s0 ? '<option value="' + esc(s0) + '">' + esc(desc(s0)) + '</option>' : '') + '</datalist>' +
       '<p class="sub chico" id="pd-d">' + esc(s0 ? desc(s0) : '') + '</p>' +
       '<label class="campo">Pallets<input id="pd-n" type="number" inputmode="numeric" min="1" value="1"></label>' +
       '<p class="sub chico" id="pd-o"></p>' +
-      '<button class="btn prim" id="pd-ok">Enviar pedido al autoelevador</button><button class="btn sec" id="pd-x" style="margin-top:8px">Cancelar</button>');
+      '<button class="btn prim" id="pd-ok">Enviar pedido al autoelevador</button></div><button class="btn sec" id="pd-x" style="margin-top:8px">Cancelar</button>');
+    var po = document.getElementById('pd-otro'); if (po) po.onclick = function () { document.getElementById('pd-form').hidden = false; po.hidden = true; };
     var inp = document.getElementById('pd-s'), info = function () {
       var s = inp.value.trim(), o = s ? origenesDe(s) : [];
       document.getElementById('pd-d').textContent = s ? desc(s) || 'SKU sin descripción' : '';
-      document.getElementById('pd-o').innerHTML = !s ? '' : o.length ? 'Hay ' + o.reduce(function (t, x) { return t + (+x.i.p || 0); }, 0) + ' pallets en el depósito. El autoelevador va a sacar el de ' + esc(nombre(o[0].k)) + ' (' + vtoHtml(o[0].i.v) + ', vence primero).' : '<b style="color:var(--rojo)">No hay stock de este SKU en el depósito.</b> El pedido igual queda registrado.';
+      document.getElementById('pd-o').innerHTML = !s ? '' : o.length ? 'Hay ' + o.reduce(function (t, x) { return t + (+x.i.p || 0); }, 0) + ' pallets en el depósito. El autoelevador va a sacar el de ' + esc(nombre(mejorOrigen(s).k)) + ' (' + vtoHtml(mejorOrigen(s).i.v) + ').' : '<b style="color:var(--rojo)">No hay stock de este SKU en el depósito.</b> El pedido igual queda registrado.';
     };
     inp.oninput = info; info();
-    var pc = document.getElementById('pd-conf'); if (pc) pc.onclick = function () { cerrarHoja(); confirmarLlegada(llegando, k); };
+    var pc = document.getElementById('pd-conf'); if (pc) pc.onclick = function () { cerrarHoja(); confirmarLlegada(llegando, escaneado ? k : null); };
     document.getElementById('pd-x').onclick = cerrarHoja;
     document.getElementById('pd-ok').onclick = function () {
       var s = inp.value.trim(); if (!s) return aviso('Poné el SKU.', 'err');
@@ -576,7 +610,9 @@
       cambiarPedido(p, { est: 'curso', uk: usuario(), tk: p.tk || Date.now(), de: aFb(k), v: it.v || '', l: it.l || '' }); render();
     });
   }
-  // pickero: escanea el cartel del frente y el frente del pallet que llegó. Recién ahí se mueve el stock y se libera la posición de origen.
+  // pickero, siempre en el mismo orden: paso 1, el cartel QR del frente (obligatorio); paso 2, el QR del pallet que
+  // llegó. Si el pallet es stock viejo sin frente con QR, en el paso 2 confirma mirando la etiqueta (solo si ese
+  // pallet no tiene un frente con QR registrado). Recién ahí se mueve el stock y se libera la posición de origen.
   function confirmarLlegada(p, yaK) {
     var destino = deFb(p.k), n = +p.n || 1;
     var conPallet = function (item, reg) {
@@ -584,33 +620,42 @@
       var tiene = function (k) { return k && itemsDe(k).some(function (i) { return i.s === item.s && (!item.v || (i.v || '') === item.v) && +i.p > 0; }); };
       var de = [ing, p.de ? deFb(p.de) : ''].filter(function (k) { return k !== destino && tiene(k); })[0] ||
         (origenesDe(item.s).filter(function (o) { return !item.v || (o.i.v || '') === item.v; })[0] || {}).k || (p.de ? deFb(p.de) : '');
-      if (!de) return aviso('No encuentro de qué posición salió ese pallet. Avisale al autoelevador o usá "Mover".', 'err');
+      if (!de) return aviso('No encuentro de qué posición salió ese pallet. Avisale al autoelevador.', 'err');
       if (!item.v) { var it0 = itemsDe(de).filter(function (i) { return i.s === item.s; }).sort(function (a, b) { return (a.v || '9') < (b.v || '9') ? -1 : 1; })[0]; if (it0) { item.v = it0.v; item.l = it0.l; } }
       var hay = itemsDe(de).filter(function (i) { return i.s === item.s && (i.v || '') === (item.v || ''); }).reduce(function (t, i) { return t + (+i.p || 0); }, 0);
       mover(de, destino, item, Math.max(1, Math.min(n, hay || 1)), 'abast').then(function () {
-        cambiarPedido(p, { est: 'hecho', th: Date.now(), de: aFb(de), v: item.v || '', a: aFb(destino), uc: usuario() });
+        cambiarPedido(p, { est: 'hecho', th: Date.now(), de: aFb(de), v: item.v || '', a: aFb(destino), uc: usuario(), qr: item.estiba ? 1 : 0 });
         if (item.estiba) marcarEstiba({ id: item.estiba, n: item.pal }, destino);
         aviso('Confirmado: ' + p.s + ' en ' + nombre(destino) + '. Se liberó ' + nombre(de) + '.', 'ok'); render();
       }, function (x) { aviso(x.message, 'err'); });
     };
+    // ¿el pallet que salió tiene frente con QR? (una estiba registrada con ese SKU y vencimiento guardada en el origen)
+    var conQR = !!p.de && Object.keys(estibasLoc).some(function (id) {
+      var e = estibasLoc[id]; if (!e || e.s !== p.s || (p.v && (e.v || '') !== p.v)) return false;
+      return Object.keys(e.ing || {}).some(function (j) { return e.ing[j] === p.de; });
+    });
+    var sinQR = function () {
+      abrirHoja('<h2>Paso 2 de 2 · Pallet sin QR</h2><p class="sub">Stock viejo, sin frente de estiba.</p><p>Mirá la etiqueta del pallet. ¿Es <b>' + esc(p.s) + '</b> · ' + esc(desc(p.s)) + (p.v ? ' con ' + vtoHtml(p.v) : '') + '?</p>' +
+        '<p class="sub chico">Llega a <b>' + esc(nombre(destino)) + '</b>' + (p.de ? ', sacado de <b>' + esc(nombre(deFb(p.de))) + '</b>' : '') + '.</p>' +
+        '<button class="btn prim" id="cl-si">Sí, es ese producto</button><button class="btn sec" id="cl-no" style="margin-top:8px">No, es otro (cancelar)</button>');
+      document.getElementById('cl-si').onclick = function () { cerrarHoja(); conPallet({ s: p.s, v: p.v || '', l: p.l || '' }, null); };
+      document.getElementById('cl-no').onclick = function () { cerrarHoja(); aviso('No se confirmó. Avisale al autoelevador que trajo otro producto.', 'err'); };
+    };
     var pallet = function () {
-      escanear('Escaneá el frente del pallet que llegó (' + p.s + ')', function (t) {
+      escanear('Paso 2 de 2 · Escaneá el QR del pallet que llegó (' + p.s + ')', function (t) {
         var c = leerCodigo(t);
-        if (!c || c.tipo !== 'estiba') return aviso('Escaneá el frente de estiba (QR del pallet).', 'err');
+        if (!c || c.tipo !== 'estiba') return aviso('Eso no es el QR de un pallet. Escaneá el frente de estiba pegado en el pallet.', 'err');
         if (c.s !== p.s) return aviso('Ese pallet es ' + c.s + ' (' + desc(c.s) + ') y pediste ' + p.s + '. No se confirma.', 'err');
         var item = { s: c.s, v: c.v, l: c.l, estiba: c.id, pal: c.n };
         if (estibasLoc[c.id] || !fb || !fb.sesion()) return conPallet(item, estibasLoc[c.id]);
         fb.get('deposito/estibas/' + c.id).then(function (r) { if (r) estibasLoc[c.id] = r; conPallet(item, r); }, function () { conPallet(item, null); });
-      }, { plano: function () {
-        abrirHoja('<h2>Sin frente de estiba</h2><p>Confirmás que llegó <b>' + esc(p.s) + '</b> ' + (p.v ? '(' + vtoHtml(p.v) + ')' : '') + ' a <b>' + esc(nombre(destino)) + '</b>' + (p.de ? ', sacado de <b>' + esc(nombre(deFb(p.de))) + '</b>' : '') + '?</p>' +
-          '<button class="btn prim" id="cl-si">Sí, llegó</button><button class="btn sec" id="cl-no" style="margin-top:8px">Cancelar</button>');
-        document.getElementById('cl-si').onclick = function () { cerrarHoja(); conPallet({ s: p.s, v: p.v || '', l: p.l || '' }, null); };
-        document.getElementById('cl-no').onclick = cerrarHoja;
-      } });
+      }, conQR ? {} : { plano: sinQR, planoTxt: 'Este pallet no tiene QR (stock viejo)' });
     };
     if (yaK) { if (yaK !== destino) return aviso('Ese cartel es ' + nombre(yaK) + ' y el pedido es para ' + nombre(destino) + '.', 'err'); return pallet(); }
-    pedirPosicion('Escaneá el cartel de ' + nombre(destino), { sugeridas: [destino], filtro: function (k) { return esCancha(k); } }, function (a) {
-      if (a !== destino) return aviso('Ese cartel es ' + nombre(a) + ' y el pedido es para ' + nombre(destino) + '. Escaneá el frente correcto.', 'err');
+    escanear('Paso 1 de 2 · Escaneá el cartel QR de ' + nombre(destino), function (t) {
+      var c = leerCodigo(t);
+      if (!c || c.tipo !== 'pos') return aviso('Primero el cartel QR de la posición (' + nombre(destino) + '), después el pallet.', 'err');
+      if (c.k !== destino) return aviso('Ese cartel es ' + nombre(c.k) + ' y el pedido es para ' + nombre(destino) + '. Escaneá el frente correcto.', 'err');
       pallet();
     });
   }
@@ -627,7 +672,9 @@
     var tarjPed = function (p) {
       var k = deFb(p.k), mio = p.uk === usuario();
       var o = p.est === 'pend' ? origenPedido(p) : p.de ? { k: deFb(p.de), i: { v: p.v } } : null;
-      var paso = o ? 'Sacá de <b>' + esc(nombre(o.k)) + '</b> el pallet ' + (o.i.v ? 'que vence ' + vtoHtml(o.i.v) : '') + nivelTxt(o.k, p.s, o.i.v) + ' y llevalo a <b>' + esc(nombre(k)) + '</b>' : '<b style="color:var(--rojo)">Sin stock de este SKU fuera de las canchas.</b>';
+      var tap = o && p.est === 'pend' ? tapadosMasViejos(p.s, o) : null;
+      var paso = o ? 'Sacá de <b>' + esc(nombre(o.k)) + '</b> el pallet ' + (o.i.v ? 'que vence ' + vtoHtml(o.i.v) : '') + nivelTxt(o.k, p.s, o.i.v) + ' y llevalo a <b>' + esc(nombre(k)) + '</b>' +
+        (tap ? '<div class="sub chico" style="color:#B7791F">Ojo: en ' + esc(nombre(tap.k)) + ' hay pallets más viejos (' + vtoHtml(tap.i.v) + ') tapados. Avisale al líder para reacomodar ese carril.</div>' : '') : '<b style="color:var(--rojo)">Sin stock de este SKU fuera de las canchas.</b>';
       var est = p.est === 'llego' ? '<b>Lo dejaste: falta que el pickero confirme</b>' : p.est === 'curso' ? '<b>' + (mio ? 'Lo estás llevando' : 'Lo lleva ' + esc(p.uk)) + '</b>' : 'Pendiente · pidió ' + esc(p.nom || p.u) + ' ' + haceMin(p.t);
       return '<div class="pend"><div><b>' + esc(p.s) + '</b> · ' + esc(desc(p.s)) + (p.n > 1 ? ' · <b>' + p.n + ' pallets</b>' : '') + '<br><span class="sub chico">' + est + '</span><div class="paso-t">' + paso + '</div></div>' +
         '<div class="fila" style="margin-top:6px">' +
@@ -638,7 +685,7 @@
     var h = barra('Tareas del autoelevador', true) + '<div class="cuerpo">' +
       '<div class="tarj"><h2>Reposición de canchas</h2><p class="sub chico">No hace falta escanear: el sistema te dice qué pallet sacar (el que vence primero) y a qué frente llevarlo. El pickero confirma al recibirlo y ahí se libera la posición.</p>' +
       (pend.length ? pend.map(tarjPed).join('') : '<p class="vacio">No hay pedidos de reposición.</p>') + '</div>' +
-      '<div class="tarj"><h2>Ingresos de planta para ubicar</h2><p class="sub chico">Primero los movimientos FEFO (correr los pallets viejos adelante), después guardar los nuevos. Tocá "Hecho" en cada paso o "Hacer todo".</p><div id="t-ing"><p class="sub">Cargando…</p></div></div>' +
+      '<div class="tarj"><h2>Ingresos de planta para ubicar</h2><p class="sub chico">Cada pallet se guarda del fondo hacia la calle. Si hace falta reacomodar un carril para cumplir FEFO, aparece como una sola tarea con los pasos en orden. Tocá "Hecho" en cada tarea o "Hacer todo".</p><div id="t-ing"><p class="sub">Cargando…</p></div></div>' +
       '</div>';
     $app.innerHTML = h;
     $app.querySelectorAll('[data-tomar]').forEach(function (b) { b.onclick = function () { tomarPedido(pedidos[b.dataset.tomar]); render(); }; });
@@ -670,16 +717,28 @@
       }; });
     });
   }
-  // pasos pendientes de una estiba: movimientos FEFO sin hacer y pallets sin ubicar (con su posición sugerida)
+  // pasos pendientes de una estiba: reacomodo FEFO (una sola tarea con sus pasos en orden), movimientos FEFO sueltos
+  // (estibas viejas) y pallets sin ubicar (con su posición sugerida, del fondo a la calle)
   function tareasDe(r) {
     if (!r) return [];
-    var ts = [], ok = r.movOk || {}, sug = (r.sug || []).map(deFb);
-    (r.mov || []).forEach(function (m, i) {
+    var ts = [], ok = r.movOk || {}, sug = (r.sug || []).map(deFb), faltan = faltanDe(r);
+    var reac = U.reacConv(r.reac, deFb);
+    if (reac.length) {
+      // los pallets nuevos que van a los carriles reacomodados se guardan dentro de la misma tarea
+      var cupo = {}; reac.forEach(function (x) { x.poner.forEach(function (z) { if (z.nuevo) cupo[z.k] = (cupo[z.k] || 0) + z.n; }); });
+      var pals = []; faltan = faltan.filter(function (n) { var k = sug[n - 1]; if (k && cupo[k] > 0) { cupo[k]--; pals.push({ pal: n, a: k }); return false; } return true; });
+      var movs = (r.mov || []).map(function (m, i) { return { i: i, de: deFb(m.de), a: deFb(m.a), n: +m.n || 1, v: m.v || '', l: m.l || '' }; }).filter(function (m) { return !ok[m.i]; });
+      if (movs.length || pals.length) {
+        var pasos = []; reac.forEach(function (x) { pasos = pasos.concat(U.pasosReac(layout.bloques, x)); });
+        ts.push({ tipo: 'reac', movs: movs, pals: pals, txt: '<b>Reacomodar el carril para cumplir FEFO</b> (lo nuevo al fondo, lo viejo adelante). Hacelo en este orden y tocá "Hecho" al terminar:' +
+          '<ol class="pasos-reac">' + pasos.map(function (p) { return '<li class="p-' + p.t + '">' + esc(p.txt) + '</li>'; }).join('') + '</ol>' });
+      }
+    } else (r.mov || []).forEach(function (m, i) {
       if (ok[i]) return;
       ts.push({ tipo: 'mov', i: i, de: deFb(m.de), a: deFb(m.a), n: +m.n || 1, v: m.v || '', txt: 'Mover ' + (+m.n || 1) + ' pallet' + ((+m.n || 1) > 1 ? 's' : '') + ' de ' + esc(r.s) + (m.v ? ' (' + vtoHtml(m.v) + ')' : '') + ' de <b>' + esc(nombre(deFb(m.de))) + '</b> a <b>' + esc(nombre(deFb(m.a))) + '</b>' });
     });
     var encima = {}; // pallets que ya van a esa posición en esta misma lista, para saber en qué nivel queda cada uno
-    faltanDe(r).forEach(function (n) {
+    faltan.forEach(function (n) {
       var k = sug[n - 1] && existe(sug[n - 1]) ? sug[n - 1] : (destinosPara(r.s)[0] || '');
       var niv = k ? nivelNuevo(k, encima[k] || 0) : '';
       if (k) encima[k] = (encima[k] || 0) + 1;
@@ -687,12 +746,17 @@
     });
     return ts;
   }
+  function movOk(r, i) {
+    r.movOk = r.movOk || {}; r.movOk[i] = usuario();
+    if (fb && fb.sesion()) { var u = {}; u[i] = usuario(); fb.encolar('patch', 'deposito/estibas/' + r.id + '/movOk', u); }
+  }
   function hacerTarea(r, t) {
-    if (t.tipo === 'mov') {
-      return mover(t.de, t.a, { s: r.s, v: t.v }, t.n, 'mover').then(function () {
-        r.movOk = r.movOk || {}; r.movOk[t.i] = usuario();
-        if (fb && fb.sesion()) { var u = {}; u[t.i] = usuario(); fb.encolar('patch', 'deposito/estibas/' + r.id + '/movOk', u); }
-      });
+    if (t.tipo === 'mov') return mover(t.de, t.a, { s: r.s, v: t.v }, t.n, 'mover').then(function () { movOk(r, t.i); });
+    if (t.tipo === 'reac') {
+      // el stock se actualiza recién cuando terminó todo el reacomodo; cada paso queda marcado por si se corta
+      var cola = t.movs.map(function (m) { return function () { return mover(m.de, m.a, { s: r.s, v: m.v, l: m.l }, m.n, 'mover').then(function () { movOk(r, m.i); }); }; })
+        .concat(t.pals.map(function (x) { return function () { return ingresar([{ k: x.a, n: 1 }], { s: r.s, v: r.v || '', l: r.l || '' }, { estiba: r.id, pal: x.pal }).then(function () { marcarEstiba({ id: r.id, n: x.pal }, x.a); }); }; }));
+      return cola.reduce(function (pr, f) { return pr.then(f); }, Promise.resolve());
     }
     if (!t.a) return Promise.reject(new Error('Elegí dónde dejás el pallet ' + t.pal + ' ("Otra posición").'));
     return ingresar([{ k: t.a, n: 1 }], { s: r.s, v: r.v || '', l: r.l || '' }, { estiba: r.id, pal: t.pal }).then(function () { marcarEstiba({ id: r.id, n: t.pal }, t.a); });
@@ -715,7 +779,7 @@
       }).join('') : '<p class="sub">Todavía no pediste nada hoy.</p>') + '</div>' +
       '<button class="btn sec" id="rp-sug">Ver frentes con lugar (sin pedido)</button></div>';
     $app.innerHTML = h;
-    document.getElementById('rp-scan').onclick = function () { pedirPosicion('Escaneá el frente a reponer', { filtro: function (k) { return esCancha(k); } }, function (k) { if (!esCancha(k)) return aviso('Ese cartel no es de una cancha.', 'err'); hojaPedir(k); }); };
+    document.getElementById('rp-scan').onclick = function () { pedirPosicion('Escaneá el frente a reponer', { filtro: function (k) { return esCancha(k); } }, function (k, escaneado) { if (!esCancha(k)) return aviso('Ese cartel no es de una cancha.', 'err'); hojaPedir(k, escaneado); }); };
     document.getElementById('rp-sug').onclick = function () { ir('abastecer_sug'); };
     $app.querySelectorAll('[data-conf]').forEach(function (b) { b.onclick = function () { confirmarLlegada(pedidos[b.dataset.conf]); }; });
     $app.querySelectorAll('[data-cancelar]').forEach(function (b) { b.onclick = function () { cambiarPedido(pedidos[b.dataset.cancelar], { est: 'cancel', th: Date.now() }); render(); }; });
@@ -739,7 +803,7 @@
       planta: c.planta || '', tr: c.tr || '', chofer: c.chofer || '', verif: c.verif || '', recib: c.recib || '', com: c.com || '',
       t: Date.now(), dia: HOY, u: usuario(), bloq: bloqueoDe(c.sku, c.v), cl: claseEst(c.sku),
       neg: m ? m.neg : '', ap: m ? m.ap : '', bp: bultosPallet(c.sku) || '', pi: m ? m.pi : '', bpiso: m ? m.bpiso : '', kg: m ? m.kg : '',
-      cond: maestro && maestro.cond ? maestro.cond[c.sku] || '' : '', sug: sug.map(aFb), mov: (rp.mov || []).map(function (m) { return { n: m.n, v: m.v, de: aFb(m.de), a: aFb(m.a) }; }) };
+      cond: maestro && maestro.cond ? maestro.cond[c.sku] || '' : '', sug: sug.map(aFb), mov: (rp.mov || []).map(function (m) { return { n: m.n, v: m.v, l: m.l || '', de: aFb(m.de), a: aFb(m.a) }; }), reac: U.reacConv(rp.reac, aFb) };
     if (sug.length) { var b0 = bloqueDe(sug[0]), apPos = b0 ? ((pos[sug[0]] && pos[sug[0]].ap) || b0.apil) : 0;
       if (apPos && (!+e.ap || apPos < +e.ap)) { if (+e.ap) e.apProd = +e.ap; e.ap = apPos; } }
     fb.encolar('put', 'deposito/estibas/' + id, e);
@@ -780,7 +844,7 @@
       '<div class="r5"><div class="datos">' + cel('', 'APILABILIDAD', esc(e.ap || '–') + (e.apProd && +e.apProd !== +e.ap ? ' <span style="font-size:2.3mm;font-weight:400">(prod. ' + esc(e.apProd) + ')</span>' : '')) + cel('', 'BUL x PALLET', esc(e.bp || '–')) + cel('', 'PISOS', esc(e.pi || '–')) +
         cel('', 'BUL x PISO', esc(e.bpiso || '–')) + cel('', 'PESO', e.kg ? esc(Number(e.kg).toLocaleString('es-AR')) + ' kg' : '–') + cel('', 'BULTOS ESTIBA', esc(e.b || '–')) + '</div>' +
         '<div class="pos"><small>' + (e.fres ? 'POSICIÓN' : 'POSICIÓN SUGERIDA') + '</small><span class="sug">' + esc(sug || 'a definir') + '</span>' + ([e.l ? 'Lote ' + esc(e.l) : '', e.chofer ? 'Chofer ' + esc(e.chofer) : ''].filter(Boolean).join(' · ')) +
-        (e.mov && e.mov.length ? '<div class="mov">Antes de guardar, mover (FEFO): ' + esc(U.textoMov(layout.bloques, e.mov)) + '</div>' : '') + (e.cond ? '<div class="cond">' + esc(e.cond) + '</div>' : '') +
+        (e.reac && e.reac.length ? '<div class="mov">Reacomodar carril (FEFO): ' + esc(U.textoReac(layout.bloques, e.reac)) + '</div>' : e.mov && e.mov.length ? '<div class="mov">Antes de guardar, mover (FEFO): ' + esc(U.textoMov(layout.bloques, e.mov)) + '</div>' : '') + (e.cond ? '<div class="cond">' + esc(e.cond) + '</div>' : '') +
         (e.com ? '<div class="com' + (e.fres ? ' alerta' : '') + '">' + esc(e.com) + '</div>' : '') + '</div>' +
         '<div class="dpo">' + (LOGOS.dpo ? '<img src="' + LOGOS.dpo + '" alt="DPO">' : '') + '</div></div></div>';
   }
@@ -842,7 +906,7 @@
       caja.innerHTML = lista.map(function (r) {
         var f = faltanDe(r);
         return '<div class="pend"><div><b>' + esc(r.s) + '</b> · ' + esc(desc(r.s)) + '<br><span class="sub chico">' + f.length + ' de ' + r.n + ' pallets sin ubicar · ' + vtoHtml(r.v) + (r.tr ? ' · TR ' + esc(r.tr) : '') + '</span></div>' +
-          '<div class="fila" style="margin-top:6px"><button class="btn prim peq" data-ubicar="' + esc(r.id) + '">Ubicar pallet ' + f[0] + '</button><button class="btn sec peq" data-reimp="' + esc(r.id) + '">Reimprimir frentes</button></div></div>';
+          '<div class="fila" style="margin-top:6px">' + (permite('guardar') ? '<button class="btn prim peq" data-ubicar="' + esc(r.id) + '">Ubicar pallet ' + f[0] + '</button>' : '<span class="sub chico">Lo ubica el autoelevador desde sus tareas.</span>') + '<button class="btn sec peq" data-reimp="' + esc(r.id) + '">Reimprimir frentes</button></div></div>';
       }).join('');
       caja.querySelectorAll('[data-ubicar]').forEach(function (b) {
         b.onclick = function () { var r = estibasLoc[b.dataset.ubicar], f = faltanDe(r); hojaEstiba({ tipo: 'estiba', id: r.id, n: f[0], N: +r.n, s: r.s, v: r.v || '', l: r.l || '' }); };
@@ -857,7 +921,8 @@
     if (!fb) { $app.innerHTML = barra('Depósito') + '<div class="cuerpo"><div class="tarj">Falta la configuración de Firebase.</div></div>'; return; }
     if (!fb.sesion()) return pLogin();
     if (!listo) { $app.innerHTML = barra('Depósito') + '<div class="cuerpo"><div class="tarj vacio">Cargando el depósito…</div></div>'; return; }
-    ({ inicio: pInicio, mapa: pMapa, buscar: pBuscar, ingreso: pIngreso, rotacion: pRotacion, mover: pMover, vencimientos: pVenc, inventario: pInventario, abastecer: pReposicion, abastecer_sug: pAbastecer, tareas: pTareas }[pantalla] || pInicio)();
+    if (PERMISO_PANTALLA[pantalla] && !permite(PERMISO_PANTALLA[pantalla]) && !(pantalla === 'mover' && ctx.tipo === 'abast' && permite('abast'))) { aviso('Tu puesto no tiene acceso a esa pantalla.', 'err'); pantalla = 'inicio'; ctx = {}; }
+    ({ inicio: pInicio, mapa: pMapa, indicadores: pIndicadores, buscar: pBuscar, ingreso: pIngreso, rotacion: pRotacion, mover: pMover, vencimientos: pVenc, inventario: pInventario, abastecer: pReposicion, abastecer_sug: pAbastecer, tareas: pTareas }[pantalla] || pInicio)();
     pintarEstado();
     window.scrollTo(0, 0);
   }
@@ -885,6 +950,22 @@
   // y operarios sin puesto ven todo. El puesto se elige en la web (Usuarios).
   // el rol ya es el puesto (autoelevador, pickero, verificador); los usuarios viejos "operario" usan su campo puesto
   function puesto() { if (!yo) return ''; if (yo.rol === 'autoelevador' || yo.rol === 'pickero' || yo.rol === 'verificador') return yo.rol; return yo.rol === 'operario' && yo.puesto ? yo.puesto : ''; }
+  // Qué puede hacer cada puesto en el celular (supervisor, líder y analista: todo).
+  //  pickero: ver el depósito y buscar SKU, pedir reposición y confirmar la llegada. No modifica stock por su cuenta.
+  //  autoelevador: ver, sus tareas (FEFO, ingresos y reposiciones), mover pallets por su cuenta y abastecer canchas.
+  //  verificador: ver, ingreso de mercadería con frentes QR (no ubica: eso lo hace el autoelevador).
+  var PERMISOS = {
+    pickero: { ver: 1, pedir: 1 },
+    autoelevador: { ver: 1, scan: 1, tareas: 1, mover: 1, abast: 1, guardar: 1 },
+    verificador: { ver: 1, scan: 1, ingreso: 1 }
+  };
+  function permite(a) {
+    var p = puesto();
+    if (a === 'kpi') return !!yo && ['supervisor', 'lider', 'analista'].indexOf(yo.rol) >= 0;
+    if (!p) return true;
+    return !!(PERMISOS[p] || {})[a];
+  }
+  var PERMISO_PANTALLA = { mapa: 'ver', buscar: 'ver', ingreso: 'ingreso', rotacion: 'mover', mover: 'mover', vencimientos: 'venc', inventario: 'contar', abastecer: 'pedir', abastecer_sug: 'abast', tareas: 'tareas', indicadores: 'kpi' };
   function menuInicio() {
     var B = {
       scan: '<button class="mbtn ancho prim" id="b-scan">' + ICON.scan + '<div><b>Escanear QR</b><span>Frente de estiba o cartel de posición</span></div></button>',
@@ -892,9 +973,12 @@
       buscar: '<button class="mbtn" data-ir="buscar">' + ICON.buscar + '<div><b>Buscar SKU</b><span>Dónde está y cuánto hay</span></div></button>',
       ingreso: '<button class="mbtn prim" data-ir="ingreso">' + ICON.ingreso + '<div><b>Ingreso</b><span>Recibir pallets y ubicarlos</span></div></button>',
       abastecer: '<button class="mbtn" data-ir="abastecer">' + ICON.abast + '<div><b>Reposición de canchas <i class="badge" id="bdg-conf" hidden></i></b><span>Pickero: pedir y confirmar llegada</span></div></button>',
-      tareas: '<button class="mbtn" data-ir="tareas">' + ICON.rot + '<div><b>Tareas autoelevador <i class="badge" id="bdg-ped" hidden></i></b><span>Reposiciones e ingresos, sin escanear</span></div></button>'
+      tareas: '<button class="mbtn" data-ir="tareas">' + ICON.rot + '<div><b>Tareas autoelevador <i class="badge" id="bdg-ped" hidden></i></b><span>Reposiciones e ingresos, sin escanear</span></div></button>',
+      mover: '<button class="mbtn" data-ir="mover">' + ICON.rot + '<div><b>Mover pallets</b><span>Qué llevás, de dónde y a dónde</span></div></button>',
+      kpi: '<button class="mbtn" data-ir="indicadores">' + ICON.mapa + '<div><b>Indicadores</b><span>Ocupación, adherencia ABC, reposiciones</span></div></button>'
     };
-    var orden = { autoelevador: ['tareas', 'mapa', 'buscar'], pickero: ['abastecer', 'buscar', 'mapa'], verificador: ['ingreso', 'scan', 'mapa', 'buscar'] }[puesto()] || ['scan', 'mapa', 'buscar', 'ingreso', 'abastecer', 'tareas'];
+    var orden = { autoelevador: ['tareas', 'scan', 'mover', 'mapa', 'buscar'], pickero: ['abastecer', 'buscar', 'mapa'], verificador: ['ingreso', 'scan', 'mapa', 'buscar'] }[puesto()] || ['scan', 'mapa', 'buscar', 'ingreso', 'abastecer', 'tareas'];
+    if (permite('kpi')) orden = orden.concat('kpi');
     var h = orden.map(function (k) { return B[k]; });
     if (puesto() && orden[0] !== 'scan') h[0] = h[0].replace('class="mbtn"', 'class="mbtn ancho prim"').replace('class="mbtn prim"', 'class="mbtn ancho prim"');
     return '<div class="menu">' + h.join('') + '</div>';
@@ -912,11 +996,45 @@
             : esc(m.s) + ' ×' + m.p + ' · ' + esc(nombre(m.de)) + ' → ' + esc(nombre(m.a));
         return '<li><span class="tipo ' + m.tipo + '">' + (nom[m.tipo] || m.tipo) + '</span><span>' + txt + '</span><span class="hora">' + hora(m.t) + '<br>' + esc(m.u) + '</span></li>';
       }).join('') + '</ul>' : '<p class="sub">Todavía no hay movimientos hoy.</p>') + '</div>' +
-      (!puesto() || puesto() === 'verificador' ? '<div class="tarj"><h3>Otras herramientas</h3><div class="fila"><button class="btn sec peq" data-ir="vencimientos">Vencimientos (FEFO)</button><button class="btn sec peq" data-ir="inventario">Inventario rotativo</button>' + (puesto() ? '' : '<button class="btn sec peq" data-ir="mover">Mover a mano</button>') + '</div></div>' : '') +
+      (function () {
+        var hs = (permite('venc') ? '<button class="btn sec peq" data-ir="vencimientos">Vencimientos (FEFO)</button>' : '') + (permite('contar') ? '<button class="btn sec peq" data-ir="inventario">Inventario rotativo</button>' : '') +
+          (permite('mover') && !puesto() ? '<button class="btn sec peq" data-ir="mover">Mover a mano</button>' : '');
+        return hs ? '<div class="tarj"><h3>Otras herramientas</h3><div class="fila">' + hs + '</div></div>' : '';
+      })() +
       '<button class="btn sec" id="salir">Salir (' + esc(usuario()) + ')</button></div>';
     pintarBadge(); revisarIngresos();
     var bsc = document.getElementById('b-scan'); if (bsc) bsc.onclick = escanearAlgo;
     document.getElementById('salir').onclick = function () { escuchas.forEach(function (e) { e.cerrar(); }); fb.salir(); yo = null; render(); };
+  }
+
+  // ----- Indicadores (supervisor, líder y analista) -----
+  function pIndicadores() {
+    var r = resumen(), grupos = {}, adh = { n: 0, ok: 0, subir: 0, bajar: 0, sincat: 0 };
+    var clase = function (s, b) { var a = abcPub && (abcPub.articulos[String(s)] || abcPub.articulos[String(+s)]); var cl = a ? (b.tipo === 'cancha' ? a.p : a.e) : ''; return cl || 'C'; };
+    todas().forEach(function (x) {
+      var g = grupos[x.b.grupo || x.b.nombre] || (grupos[x.b.grupo || x.b.nombre] = { pal: 0, cap: 0, pos: 0, oc: 0 }), p = palDe(x.k);
+      g.pal += p; g.cap += capDe(x.k); g.pos++; if (p) g.oc++;
+      var its = itemsDe(x.k).filter(function (i) { return i.s && +i.p > 0; });
+      if (!its.length || !abcPub) return;
+      var zona = catDe(x.k); if (!zona) { adh.sincat++; return; }
+      var cls = its.map(function (i) { return clase(i.s, x.b); });
+      adh.n++; if (cls.some(function (c) { return c < zona; })) adh.subir++; else if (cls.some(function (c) { return c > zona; })) adh.bajar++; else adh.ok++;
+    });
+    var peds = listaPedidos(), hechos = peds.filter(function (p) { return p.est === 'hecho' && p.th; });
+    var tProm = hechos.length ? Math.round(hechos.reduce(function (t, p) { return t + (p.th - p.t); }, 0) / hechos.length / 60000) : null;
+    var porTipo = {}; Object.keys(movs).forEach(function (id) { var m = movs[id]; porTipo[m.tipo] = (porTipo[m.tipo] || 0) + 1; });
+    var bloq = 0; todas().forEach(function (x) { if (esCancha(x.k)) return; itemsDe(x.k).forEach(function (i) { var bq = bloqueoDe(i.s, i.v); if (bq && diasHasta(bq) <= 30) bloq += +i.p || 0; }); });
+    var cifra = function (v, t) { return '<div class="cifra"><b>' + v + '</b><span>' + t + '</span></div>'; };
+    var h = barra('Indicadores', true) + '<div class="cuerpo">' +
+      '<div class="tarj"><h2>Ocupación</h2><div class="ocup"><div class="big">' + pct(r.pal, r.cap).toLocaleString('es-AR') + '%</div><div class="med"><i style="width:' + Math.min(100, pct(r.pal, r.cap)) + '%"></i></div><span>' + r.pal + ' de ' + r.cap + ' pallets · ' + r.posOc + ' de ' + r.posT + ' posiciones</span></div>' +
+        '<table class="tabla-kpi"><tr><th>Zona</th><th>Pallets</th><th>Ocup.</th></tr>' + Object.keys(grupos).sort().map(function (g) { var x = grupos[g]; return '<tr><td>' + esc(g) + '</td><td>' + x.pal + '/' + x.cap + '</td><td><b>' + pct(x.pal, x.cap).toLocaleString('es-AR') + '%</b></td></tr>'; }).join('') + '</table></div>' +
+      '<div class="tarj"><h2>Adherencia al ABC</h2>' + (abcPub ? '<div class="cifras">' + cifra(pct(adh.ok, adh.n).toLocaleString('es-AR') + '%', 'posiciones donde la clase del producto coincide con la zona') + cifra(adh.subir, 'con producto más rápido que la zona (subir)') + cifra(adh.bajar, 'con producto más lento (bajar)') + '</div>' +
+        '<p class="sub chico">' + adh.n + ' posiciones ocupadas con categoría' + (adh.sincat ? ' · ' + adh.sincat + ' sin categoría' : '') + '. ABC ' + esc(abcPub.mes || '') + '.</p>' : '<p class="sub">Todavía no se bajó el ABC.</p>') + '</div>' +
+      '<div class="tarj"><h2>Hoy</h2><div class="cifras">' + cifra(peds.length, 'pedidos de reposición') + cifra(hechos.length, 'cumplidos') + cifra(tProm == null ? '–' : tProm + ' min', 'tiempo promedio pedido → llegada') +
+        cifra(ingPend, 'ingresos con pallets sin ubicar') + cifra((porTipo.ingreso || 0) + (porTipo.mover || 0) + (porTipo.abast || 0), 'movimientos de autoelevador') + cifra(bloq, 'pallets que se bloquean en 30 días o menos') + '</div></div>' +
+      '<p class="sub chico">El detalle (historial, gráficos y reportes) está en la web.</p></div>';
+    $app.innerHTML = h;
+    revisarIngresos();
   }
 
   // ----- Ver depósito -----
@@ -974,21 +1092,21 @@
     var q = document.getElementById('quitar'); if (q) q.onclick = function () { ir('mapa', {}); };
     if (ctx.ver) setTimeout(function () { hojaPosicion(ctx.ver); }, 200);
   }
-  function hojaPosicion(k) {
+  function hojaPosicion(k, escaneado) {
     var it = itemsDe(k), c = conteos[k];
     abrirHoja('<h2>' + esc(nombre(k)) + '</h2><p class="sub">' + (catDe(k) ? 'Categoría ' + catDe(k) + ' · ' : '') + palDe(k) + ' de ' + capDe(k) + ' pallets' +
       (asig[k] ? ' · frente de ' + esc(asig[k]) : '') + (c ? ' · contada el ' + new Date(c.t).toLocaleDateString('es-AR') : '') + '</p>' +
       (it.length ? it.map(function (i) { return '<div class="pos"><span class="cat ' + catDe(k) + '"></span><div><b>' + esc(i.s) + '</b> ' + vtoHtml(i.v) + '<div class="sub">' + esc(desc(i.s)) + (i.l ? ' · lote ' + esc(i.l) : '') + '</div></div><div class="n">' + i.p + '<small>pallets</small></div></div>'; }).join('') : '<p class="vacio">Posición vacía</p>') +
-      '<div class="fila" style="margin-top:10px"><button class="btn prim" data-a="ing">Ingresar acá</button>' + (it.length ? '<button class="btn sec" data-a="mov">Mover desde acá</button>' : '') + '</div>' +
-      (esCancha(k) ? listaPedidos(['curso', 'llego']).filter(function (p) { return deFb(p.k) === k; }).slice(0, 1).map(function (p) { return '<button class="btn prim" data-a="conf" data-p="' + p.id + '" style="margin-top:10px">Confirmar llegada de ' + esc(p.s) + '</button>'; }).join('') : '') +
-      (esCancha(k) ? '<div class="fila" style="margin-top:8px"><button class="btn prim" data-a="pedir">Pedir reposición</button><button class="btn sec" data-a="abast">Abastecer ya</button></div>' : '') +
-      '<div class="fila" style="margin-top:8px"><button class="btn sec" data-a="cont">Contar</button><button class="btn sec" data-a="cerrar">Cerrar</button></div>');
-    var pdr = $hoja.querySelector('[data-a=pedir]'); if (pdr) pdr.onclick = function () { hojaPedir(k); };
-    var cf = $hoja.querySelector('[data-a=conf]'); if (cf) cf.onclick = function () { cerrarHoja(); confirmarLlegada(pedidos[cf.dataset.p], k); };
+      '<div class="fila" style="margin-top:10px">' + (permite('directo') ? '<button class="btn prim" data-a="ing">Ingresar acá</button>' : '') + (it.length && permite('mover') ? '<button class="btn sec" data-a="mov">Mover desde acá</button>' : '') + '</div>' +
+      (esCancha(k) && permite('pedir') ? listaPedidos(['curso', 'llego']).filter(function (p) { return deFb(p.k) === k; }).slice(0, 1).map(function (p) { return '<button class="btn prim" data-a="conf" data-p="' + p.id + '" style="margin-top:10px">Confirmar llegada de ' + esc(p.s) + '</button>'; }).join('') : '') +
+      (esCancha(k) && (permite('pedir') || permite('abast')) ? '<div class="fila" style="margin-top:8px">' + (permite('pedir') ? '<button class="btn prim" data-a="pedir">Pedir reposición</button>' : '') + (permite('abast') ? '<button class="btn sec" data-a="abast">Abastecer ya</button>' : '') + '</div>' : '') +
+      '<div class="fila" style="margin-top:8px">' + (permite('contar') ? '<button class="btn sec" data-a="cont">Contar</button>' : '') + '<button class="btn sec" data-a="cerrar">Cerrar</button></div>');
+    var pdr = $hoja.querySelector('[data-a=pedir]'); if (pdr) pdr.onclick = function () { hojaPedir(k, escaneado); };
+    var cf = $hoja.querySelector('[data-a=conf]'); if (cf) cf.onclick = function () { cerrarHoja(); confirmarLlegada(pedidos[cf.dataset.p], escaneado ? k : null); };
     var ab = $hoja.querySelector('[data-a=abast]'); if (ab) ab.onclick = function () { ir('mover', { a: k, tipo: 'abast', volver: 'abastecer' }); };
-    $hoja.querySelector('[data-a=ing]').onclick = function () { ir('ingreso', { destinos: [{ k: k, n: 1 }], fijo: true }); };
+    var ig = $hoja.querySelector('[data-a=ing]'); if (ig) ig.onclick = function () { ir('ingreso', { destinos: [{ k: k, n: 1 }], fijo: true }); };
     var mv = $hoja.querySelector('[data-a=mov]'); if (mv) mv.onclick = function () { ir('mover', { de: k }); };
-    $hoja.querySelector('[data-a=cont]').onclick = function () { ir('inventario', { cola: [k], i: 0, suelto: true }); };
+    var ct = $hoja.querySelector('[data-a=cont]'); if (ct) ct.onclick = function () { ir('inventario', { cola: [k], i: 0, suelto: true }); };
     $hoja.querySelector('[data-a=cerrar]').onclick = cerrarHoja;
   }
 
@@ -1000,13 +1118,13 @@
       h += '<div class="tarj"><h2>' + tot + ' pallets en ' + st.length + ' ' + (st.length === 1 ? 'posición' : 'posiciones') + '</h2>' +
         (bp ? '<p class="sub">≈ ' + (tot * bp).toLocaleString('es-AR') + ' bultos (' + bp + ' por pallet)</p>' : '') +
         (st.length ? '<p class="sub chico">Ordenado por vencimiento: lo primero es lo que sale primero.</p>' + st.map(function (x) { return filaPos(x.k, '', ' data-ver="' + esc(x.k) + '"'); }).join('') : '<p class="vacio">No hay pallets de este SKU en el depósito.</p>') +
-        '<div class="fila" style="margin-top:10px"><button class="btn sec" id="b-mapa">Ver en el plano</button><button class="btn prim" id="b-ing">Ingresar</button></div></div>';
+        '<div class="fila" style="margin-top:10px"><button class="btn sec" id="b-mapa">Ver en el plano</button>' + (permite('ingreso') ? '<button class="btn prim" id="b-ing">Ingresar</button>' : '') + '</div></div>';
     }
     $app.innerHTML = h + '</div>';
     enlazarSku(function (v) { ir('buscar', { sku: v }); }, function () { ir('buscar', {}); });
     if (s) {
       document.getElementById('b-mapa').onclick = function () { ir('mapa', { marcar: s }); };
-      document.getElementById('b-ing').onclick = function () { ir('ingreso', { sku: s }); };
+      var bi = document.getElementById('b-ing'); if (bi) bi.onclick = function () { ir('ingreso', { sku: s }); };
       $app.querySelectorAll('[data-ver]').forEach(function (el) { el.onclick = function () { ir('mapa', { ver: el.dataset.ver, marcar: s }); }; });
     } else document.getElementById('b-sku').focus();
   }
@@ -1045,7 +1163,7 @@
         (maestro && maestro.cond && maestro.cond[c.sku] ? '<div class="alerta">' + esc(maestro.cond[c.sku]) + '</div>' : '') +
         (viejos.length ? '<div class="alerta"><b>FEFO:</b> ya hay pallets con vencimiento más viejo (' + esc(fdia(viejos[0].i.v)) + ' en ' + esc(nombre(viejos[0].k)) + ').</div>' : '') +
         (+c.n > 0 && c.modo !== 'directo' ? (function () { var rp = repartir(c.sku, +c.n, c.v); return '<p class="sub chico"><b>Posición sugerida:</b> ' + esc(rp.map(function (d) { return U.corto(layout.bloques, d.k) + (d.n > 1 ? ' ×' + d.n : ''); }).join(' · ') || 'sin lugar libre') + '</p>' +
-          (rp.mov.length ? '<div class="alerta"><b>Antes, mover (FEFO):</b> ' + esc(U.textoMov(layout.bloques, rp.mov)) + '</div>' : ''); })() : '') +
+          (rp.reac.length ? '<div class="alerta"><b>Hay que reacomodar el carril (FEFO):</b> ' + esc(U.textoReac(layout.bloques, rp.reac)) + '</div>' : rp.mov.length ? '<div class="alerta"><b>Antes, mover (FEFO):</b> ' + esc(U.textoMov(layout.bloques, rp.mov)) + '</div>' : ''); })() : '') +
         '<div class="dos"><label class="campo">Bultos<input id="i-b" type="number" inputmode="numeric" value="' + esc(c.b || (bpp && +c.n ? bpp * c.n : '')) + '"></label><label class="campo">Planta origen<input id="i-planta" value="' + esc(c.planta || '') + '"></label></div>' +
         '<div class="dos"><label class="campo">TR<input id="i-tr" inputmode="numeric" value="' + esc(c.tr || '') + '"></label><label class="campo">Chofer<input id="i-chofer" value="' + esc(c.chofer || '') + '"></label></div>' +
         '<div class="dos"><label class="campo">Verificó<input id="i-verif" value="' + esc(c.verif || '') + '"></label><label class="campo">Recibió<input id="i-recib" value="' + esc(c.recib || '') + '"></label></div>' +
@@ -1053,7 +1171,7 @@
       if (c.modo !== 'directo') {
         h += '<button class="btn prim" id="i-frentes"' + (+c.n > 0 && c.v ? '' : ' disabled') + '>Registrar e imprimir frentes con QR</button>' +
           '<p class="sub chico" style="margin:6px 2px 10px">' + (+c.n > 0 && c.v ? 'El stock se suma cuando escaneás cada frente y la posición donde lo dejás.' : 'Completá pallets y vencimiento.') + '</p>' +
-          '<button class="btn sec peq" id="i-directo">Ingresar directo, sin frentes</button>';
+          (permite('directo') ? '<button class="btn sec peq" id="i-directo">Ingresar directo, sin frentes</button>' : '');
       }
     }
     if (c.sku && +c.n > 0 && c.modo === 'directo') {
@@ -1108,7 +1226,7 @@
       respaldo: destinosPara(s).filter(function (k) { return bloqueDe(k).tipo !== 'cancha'; }) });
     var r = u.dest.slice();
     if (u.falta > 0 && r.length) r[r.length - 1].n += u.falta;
-    r.mov = u.mov; r.falta = u.falta;
+    r.mov = u.mov; r.reac = u.reac || []; r.falta = u.falta;
     return r;
   }
 
@@ -1139,7 +1257,8 @@
           '<label class="campo">Pallets a mover (hay ' + item.p + ')<input id="m-n" type="number" inputmode="numeric" min="1" max="' + item.p + '" value="' + c.n + '"></label></div>' +
           '<div class="tarj"><div class="paso"><i>3</i>Hacia</div>' +
           (c.a ? filaPos(c.a) + '<button class="btn sec peq" id="m-a">Cambiar destino</button>' : '<button class="btn sec" id="m-a">Elegir posición de destino</button>') + '</div>';
-        if (c.a) h += '<div class="resumen-mov"><div><b>' + esc(nombre(c.de)) + '</b></div><div class="fl">→</div><div><b>' + esc(nombre(c.a)) + '</b></div></div>' +
+        if (c.a) h += '<div class="tarj"><div class="paso"><i>✓</i>Revisá antes de confirmar</div><p style="margin:4px 0">Llevás <b>' + c.n + ' pallet' + (c.n > 1 ? 's' : '') + ' de ' + esc(item.s) + '</b> · ' + esc(desc(item.s)) + (item.v ? ' · ' + vtoHtml(item.v) : '') + '</p>' +
+          '<div class="resumen-mov"><div><small>Sacás de</small><br><b>' + esc(nombre(c.de)) + '</b>' + nivelTxt(c.de, item.s, item.v) + '</div><div class="fl">→</div><div><small>Lo dejás en</small><br><b>' + esc(nombre(c.a)) + '</b>' + (bloqueDe(c.a).tipo !== 'cancha' ? '<br><span class="sub chico">' + nivelNuevo(c.a, 0) + '</span>' : '') + '</div></div></div>' +
           (c.n > libre(c.a) ? '<p class="sub" style="color:var(--rojo)">En el destino entran ' + libre(c.a) + ' pallets; va a quedar excedida.</p>' : '') +
           '<button class="btn prim" id="m-ok">Mover ' + c.n + ' pallet' + (c.n > 1 ? 's' : '') + '</button>';
       }
@@ -1321,7 +1440,7 @@
   $app.addEventListener('click', function (e) { var b = e.target.closest('[data-ir]'); if (b) { e.preventDefault(); ir(b.dataset.ir); } });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});
   var inicial = location.hash.slice(1);
-  if (inicial && ['mapa', 'buscar', 'ingreso', 'rotacion', 'mover', 'vencimientos', 'inventario', 'abastecer', 'abastecer_sug', 'tareas'].indexOf(inicial) >= 0) pantalla = inicial;
+  if (inicial && ['mapa', 'buscar', 'ingreso', 'rotacion', 'mover', 'vencimientos', 'inventario', 'abastecer', 'abastecer_sug', 'tareas', 'indicadores'].indexOf(inicial) >= 0) pantalla = inicial;
   render();
   if (fb && fb.sesion()) iniciarDatos();
 })();

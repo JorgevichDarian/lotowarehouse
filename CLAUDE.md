@@ -13,6 +13,8 @@ cerveza/gaseosa). Todo en español rioplatense: código, comentarios, textos de 
 - Para chequear sintaxis: `node --check docs/<archivo>.js`. La lógica pura (por ejemplo `ubicar.js`) se puede
   probar con node definiendo `global.window = {}` antes del `require`.
 - Firebase no es alcanzable desde la sesión en la nube: lo que dependa de datos reales lo prueba el usuario.
+  Para probar pantallas: servir `docs/` con `python3 -m http.server` y usar Playwright con `context.route` que
+  simule `identitytoolkit` (login) y `*.firebaseio.com` (GET/PUT/PATCH sobre un objeto en memoria).
 
 ## Archivos
 - `docs/index.html` + `docs/deposito.js` (~2200 líneas) + `docs/deposito.css`: web de escritorio (mapa Leaflet,
@@ -44,8 +46,23 @@ cerveza/gaseosa). Todo en español rioplatense: código, comentarios, textos de 
 ## Reglas del negocio (no romper)
 - Ingreso: el verificador registra la estiba e imprime los frentes con QR. Eso NO suma stock. El stock entra
   cuando el autoelevador confirma cada paso en "Tareas del autoelevador".
-- Ubicación: de la pared hacia adelante, FEFO sin mover pallets, un SKU por carril, litro solo al alero y
-  latas al pulmón de lata (detalle en el encabezado de `ubicar.js`).
+- Ubicación: de la pared hacia adelante (cada columna es un carril y se llena desde el fondo), FEFO siempre
+  (lo de adelante y arriba sale primero), un SKU por carril, litro solo al alero y latas al pulmón de lata.
+  Orden: delante de pallets que vencen igual o después → carril vacío de su espacio definido (`o.espacio`) →
+  reacomodo del carril (`reac`: sacar a la calle, nuevo al fondo, viejo adelante; en el celular es UNA tarea
+  con los pasos en orden) → carril vacío del bloque → respaldo. Detalle en el encabezado de `ubicar.js`.
+- Para sacar un pallet (reposición) se elige entre los accesibles: el de arriba de la primera posición ocupada
+  de cada carril (`accesibles()` en `movil.js`), el que vence primero entre esos.
+- Operaciones de stock encadenadas: `operar()` usa el stock local mientras haya cambios sin enviar en la cola.
 - Reposición de canchas: el pickero pide → el autoelevador lleva ("Lo llevo" / "Listo, lo dejé") → el pickero
-  confirma la llegada. Recién ahí se mueve el stock.
-- Roles: supervisor, líder, analista, operario (web) + autoelevador, pickero, verificador (celular).
+  confirma: paso 1 cartel QR del frente (siempre), paso 2 QR del pallet (stock viejo sin QR: confirma mirando la
+  etiqueta, solo si ese pallet no tiene frente con QR registrado). Recién ahí se mueve el stock.
+
+## Roles
+- Web: supervisor, líder y analista (permisos en `ROLES` de `deposito.js`). Verificador: solo la pestaña
+  Recepción (`rec: 1`). Autoelevador y pickero: no entran (cartel "usá el celular").
+- Celular (`PERMISOS` y `permite()` en `movil.js`; supervisor/líder/analista pueden todo):
+  - pickero: ver depósito, buscar SKU, pedir reposición y confirmar llegada. No modifica stock por su cuenta.
+  - autoelevador: tareas (ingresos, reacomodos, reposiciones), escanear, mover pallets, abastecer, ver.
+  - verificador: ingreso con frentes QR, escanear, ver. No ubica pallets (eso es del autoelevador).
+  - Indicadores en el celular: supervisor, líder y analista. "Ingreso directo sin frentes": solo ellos.

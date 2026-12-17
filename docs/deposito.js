@@ -57,9 +57,9 @@
     supervisor: { nombre: 'Supervisor', d: 'Todo: posiciones, layout, categorías, SKUs y gestión de usuarios.', editar: 1, layout: 1, abc: 1, skus: 1, usuarios: 1 },
     lider: { nombre: 'Líder', d: 'Posiciones, layout, alineación, categorías y lista de SKUs.', editar: 1, layout: 1, abc: 1, skus: 1 },
     analista: { nombre: 'Analista', d: 'Posiciones, categorías A/B/C, lista de SKUs y reportes. No cambia el layout.', editar: 1, abc: 1, skus: 1 },
-    autoelevador: { nombre: 'Autoelevadorista', d: 'Solo celular: ve sus tareas (reposiciones e ingresos) y confirma con "Listo, lo dejé". No escanea nada.', cel: 1 },
-    pickero: { nombre: 'Pickero', d: 'Solo celular: pide reposición de su cancha y confirma lo que llega.', cel: 1 },
-    verificador: { nombre: 'Verificador', d: 'Solo celular: ingresos, frentes de estiba, vencimientos e inventario.', cel: 1 },
+    autoelevador: { nombre: 'Autoelevadorista', d: 'Solo celular: sus tareas (ingresos, reacomodos FEFO y reposiciones), mover pallets por su cuenta y ver el depósito.', cel: 1 },
+    pickero: { nombre: 'Pickero', d: 'Solo celular: pide reposición de su cancha, confirma lo que llega (cartel + QR del pallet), busca SKU y ve el depósito. No modifica stock.', cel: 1 },
+    verificador: { nombre: 'Verificador', d: 'Celular: ingreso de mercadería con frentes QR y ver el depósito. Web: solo Recepción.', cel: 1, rec: 1 },
     operario: { nombre: 'Operario (viejo)', d: 'Rol anterior: elegí Autoelevadorista, Pickero o Verificador.', cel: 1, viejo: 1 }
   };
   // puesto de un operario: decide qué le muestra la app del celular (los demás roles ven todo)
@@ -1319,7 +1319,7 @@
     var r = U.ubicar({ bloques: layout.bloques, celdas: celdas, items: function (k) { return pos[k] && pos[k].it || []; }, cap: function (k) { return capDe(layout.bloques[k.split('|')[0]], k); },
       s: s, n: n, v: v || '', uso: uso, respaldo: cands.concat(otras, resto) });
     var lista = []; r.dest.forEach(function (d) { for (var i = 0; i < d.n; i++) lista.push(d.k); });
-    lista.mov = r.mov; lista.falta = r.falta;
+    lista.mov = r.mov; lista.reac = r.reac || []; lista.falta = r.falta;
     return lista;
   }
   function cortoCelda(k) { var p = k.split('|'), b = layout.bloques[p[0]], fc = p[1].split('-'); return (b ? b.nombre.replace(/^Zona /, '') : p[0]) + ' F' + (+fc[0] + 1) + ' P' + (+fc[1] + 1); }
@@ -1352,7 +1352,7 @@
         (bloq ? '<span>Bloqueo: <b>' + fLarga(bloq) + '</b> (semana ' + semanaIso(bloq) + ')' + (dBloq < 0 ? ' · <b style="color:#C0392B">YA BLOQUEADO</b>' : dBloq <= 30 ? ' · <b style="color:#B7791F">en ' + dBloq + ' días</b>' : '') + '</span>' : '') +
         (maestro && maestro.cond && maestro.cond[f.s] ? '<span style="color:#B7791F">' + esc(maestro.cond[f.s]) + '</span>' : '') +
         (f.n ? (function () { var ps = posicionesPara(f.s, +f.n, f.v); return '<span>Posiciones sugeridas: <b>' + esc(ps.map(cortoCelda).filter(function (x, i, l) { return l.indexOf(x) === i; }).slice(0, 6).join(' · ') || 'sin lugar libre') + '</b>' + (ps.falta ? ' · <b style="color:#C0392B">faltan lugares para ' + ps.falta + ' pallets</b>' : '') + '</span>' +
-          (ps.mov.length ? '<span style="color:#B7791F"><b>Antes, mover (FEFO):</b> ' + esc(U.textoMov(layout.bloques, ps.mov)) + '</span>' : ''); })() : '') +
+          (ps.reac.length ? '<span style="color:#B7791F"><b>Reacomodar carril (FEFO):</b> ' + esc(U.textoReac(layout.bloques, ps.reac)) + '</span>' : ps.mov.length ? '<span style="color:#B7791F"><b>Antes, mover (FEFO):</b> ' + esc(U.textoMov(layout.bloques, ps.mov)) + '</span>' : ''); })() : '') +
         '</div>' : '') +
       '<div class="fila-btn"><button type="button" class="btn prim" id="r-imp"' + (f.s && f.v && +f.n > 0 ? '' : ' disabled') + '>Registrar e imprimir frentes</button>' +
       (estibasHoy.ult ? '<button type="button" class="btn sec" id="r-reimp">Reimprimir la última (' + esc(estibasHoy.ult.s) + ' · ' + estibasHoy.ult.n + ' pallets)</button>' : '') + '</div>' +
@@ -1384,12 +1384,12 @@
       t: Date.now(), dia: hoy(), u: yo ? yo.usuario : '', bloq: bloqueoDe(f.s, f.v), cl: a ? a.e || '' : '', copias: +f.copias || 2,
       neg: m ? m.neg : '', ap: m ? m.ap : '', bp: m ? m.bp : (skus[f.s] && +skus[f.s].bp) || '', pi: m ? m.pi : '', bpiso: m ? m.bpiso : '', kg: m ? m.kg : '',
       cond: maestro && maestro.cond ? maestro.cond[f.s] || '' : '', sug: posicionesPara(f.s, n, f.v) };
-    e.mov = e.sug.mov || [];
+    e.mov = e.sug.mov || []; e.reac = e.sug.reac || [];
     // apilabilidad del frente: la menor entre la del producto (maestro) y la de la posición donde va (bloque o posición)
     if (e.sug.length) { var k0 = e.sug[0], b0 = layout.bloques[k0.split('|')[0]], apPos = b0 ? apilDe(b0, k0) : 0;
       if (apPos && (!+e.ap || apPos < +e.ap)) { if (+e.ap) e.apProd = +e.ap; e.ap = apPos; } }
     estibasHoy.ult = e; guardar('ldDepEstibas', estibasHoy);
-    var rec = Object.assign({}, e); rec.sug = e.sug.map(function (k) { return k.replace('|', '~'); }); rec.mov = e.mov.map(function (m) { return { n: m.n, v: m.v, de: m.de.replace('|', '~'), a: m.a.replace('|', '~') }; });
+    var rec = Object.assign({}, e); rec.sug = e.sug.map(function (k) { return k.replace('|', '~'); }); rec.mov = e.mov.map(function (m) { return { n: m.n, v: m.v, l: m.l || '', de: m.de.replace('|', '~'), a: m.a.replace('|', '~') }; }); rec.reac = U.reacConv(e.reac, function (k) { return k.replace('|', '~'); });
     subir('put', 'deposito/estibas/' + id, rec);
     if (!fb || !fb.sesion()) aviso('Sin sesión: el frente se imprime pero la estiba no queda registrada en Firebase.');
     imprimirFrentes(e);
@@ -1451,7 +1451,7 @@
       '<div class="r5"><div class="datos">' + cel('', 'APILABILIDAD', esc(e.ap || '–') + (e.apProd && +e.apProd !== +e.ap ? ' <span style="font-size:2.3mm;font-weight:400">(prod. ' + esc(e.apProd) + ')</span>' : '')) + cel('', 'BUL x PALLET', esc(e.bp || '–')) + cel('', 'PISOS', esc(e.pi || '–')) +
         cel('', 'BUL x PISO', esc(e.bpiso || '–')) + cel('', 'PESO', e.kg ? esc(Number(e.kg).toLocaleString('es-AR')) + ' kg' : '–') + cel('', 'BULTOS ESTIBA', esc(e.b || '–')) + '</div>' +
         '<div class="pos"><small>' + (e.fres ? 'POSICIÓN' : 'POSICIÓN SUGERIDA') + '</small><span class="sug">' + esc(sug || 'a definir') + '</span>' + ([e.l ? 'Lote ' + esc(e.l) : '', e.chofer ? 'Chofer ' + esc(e.chofer) : ''].filter(Boolean).join(' · ')) +
-        (e.mov && e.mov.length ? '<div class="mov">Antes de guardar, mover (FEFO): ' + esc(U.textoMov(layout.bloques, e.mov)) + '</div>' : '') + (e.cond ? '<div class="cond">' + esc(e.cond) + '</div>' : '') +
+        (e.reac && e.reac.length ? '<div class="mov">Reacomodar carril (FEFO): ' + esc(U.textoReac(layout.bloques, e.reac)) + '</div>' : e.mov && e.mov.length ? '<div class="mov">Antes de guardar, mover (FEFO): ' + esc(U.textoMov(layout.bloques, e.mov)) + '</div>' : '') + (e.cond ? '<div class="cond">' + esc(e.cond) + '</div>' : '') +
         (e.com ? '<div class="com' + (e.fres ? ' alerta' : '') + '">' + esc(e.com) + '</div>' : '') + '</div>' +
         '<div class="dpo">' + (LOGOS.dpo ? '<img src="' + LOGOS.dpo + '" alt="DPO">' : '') + '</div></div></div>';
   }
@@ -1763,8 +1763,8 @@
         '<li><b>Llega el camión.</b> En la PC (Recepción) o en el celular (Ingreso) se cargan los datos y se imprimen los frentes con QR. <b>Eso todavía no suma stock</b>: la estiba queda en "Pendientes de ubicar".</li>' +
         '<li><b>Se guarda cada pallet.</b> Con "Escanear QR" se escanea el frente, después "Guardar" y se escanea el cartel de la posición (o se toca en el plano). Recién ahí el pallet cuenta en el sistema, con su vencimiento y su lote.</li>' +
         '<li><b>Escanear QR es la puerta de entrada.</b> Al escanear un frente de estiba, el celular pregunta qué hacer con ese pallet: guardarlo (con la posición sugerida), moverlo a otra posición (rotar o reubicar), llevarlo a una cancha o cumplir un pedido de reposición de ese SKU. Al escanear el cartel de una posición se puede ingresar, mover, contar o, si es una cancha, pedir reposición.</li>' +
-        '<li><b>Reposición de canchas.</b> El <b>pickero</b> escanea el cartel del frente que se está quedando sin producto y elige el SKU. El pedido le llega al <b>autoelevador</b> en "Tareas autoelevador" (el celular vibra) con la tarea armada: "sacá de tal posición el pallet que vence primero y llevalo a tal frente". <b>El autoelevador no escanea nada</b>: toca "Lo llevo" y, al dejarlo, "Listo, lo dejé". Después el pickero toca "Confirmar llegada", escanea el cartel del frente y el frente del pallet que llegó: recién ahí el stock pasa a la cancha y se libera la posición de donde salió.</li>' +
-        '<li><b>Ingresos de planta.</b> Cuando el verificador da de alta la estiba (Recepción en la web o Ingreso en el celular), al autoelevador le aparece en "Tareas autoelevador" la lista de pasos: primero los movimientos FEFO (correr pallets viejos adelante) y después dónde guardar cada pallet nuevo. Va tocando "Hecho" en cada paso o "Hacer todo"; cada OK mueve el stock. Si una posición no le sirve, toca "Otra posición".</li>' +
+        '<li><b>Reposición de canchas.</b> El <b>pickero</b> escanea el cartel del frente que se está quedando sin producto y elige el SKU. El pedido le llega al <b>autoelevador</b> en "Tareas autoelevador" (el celular vibra) con la tarea armada: "sacá de tal posición el pallet que vence primero y llevalo a tal frente". <b>El autoelevador no escanea nada</b>: toca "Lo llevo" y, al dejarlo, "Listo, lo dejé". Después el pickero toca "Confirmar llegada" y sigue siempre el mismo orden: <b>paso 1</b>, el cartel QR del frente; <b>paso 2</b>, el QR del pallet que llegó (si es stock viejo sin frente con QR, confirma mirando la etiqueta). Recién ahí el stock pasa a la cancha y se libera la posición de donde salió. El sistema elige siempre un pallet que se saca sin mover nada (el de arriba de la primera posición ocupada del carril), el que vence primero entre esos.</li>' +
+        '<li><b>Ingresos de planta.</b> Cuando el verificador da de alta la estiba (Recepción en la web o Ingreso en el celular), al autoelevador le aparece en "Tareas autoelevador" dónde guardar cada pallet nuevo, del fondo hacia la calle. Si para cumplir FEFO hay que reacomodar un carril, aparece como una sola tarea con los pasos en orden (sacar a la calle, guardar lo nuevo al fondo, volver a poner lo viejo adelante). Va tocando "Hecho" en cada paso o "Hacer todo"; cada OK mueve el stock. Si una posición no le sirve, toca "Otra posición".</li>' +
         '<li><b>Otras herramientas</b> (abajo en el inicio): vencimientos (FEFO), inventario rotativo y mover a mano.</li>' +
         '<li>Si un frente no se lee, se puede escribir el código. Los frentes que faltan se reimprimen desde Pendientes de ubicar.</li></ol>') +
       sec('Indicadores DPO 1.1 y 1.2: qué se mide y cómo', '<p>La idea es medir, con los mismos datos que se cargan día a día, lo que pide el Handbook del pilar Almacén: que el layout respete la curva ABC (1.1) y que la capacidad se use bien (1.2). Cada día queda guardado un valor y en la pestaña Indicadores se ve el resumen semanal que pide la auditoría.</p>' +
@@ -2001,7 +2001,7 @@
       var dep = r[0], lt = r[1];
       if (dep && dep.activo !== false && ROLES[dep.rol]) {
         yo = { uid: s.uid, usuario: s.usuario, nombre: dep.nombre || s.usuario, rol: dep.rol, puesto: dep.puesto || '' };
-        if (ROLES[yo.rol].cel) { cartelSinWeb('operario'); fb.salir(); yo = null; estadoSync('', 'Solo en este navegador · Entrar'); aplicarPermisos(); return false; }
+        if (ROLES[yo.rol].cel && !ROLES[yo.rol].rec) { cartelSinWeb('operario'); fb.salir(); yo = null; estadoSync('', 'Solo en este navegador · Entrar'); aplicarPermisos(); return false; }
       }
       else if (!dep && lt && lt.rol === 'modulador') {
         yo = { uid: s.uid, usuario: s.usuario, nombre: lt.nombre || s.usuario, rol: 'supervisor' };
@@ -2029,7 +2029,13 @@
       '<button type="button" class="btn sec" id="cartel-otro">Entrar con otro usuario</button></div></div>';
     document.getElementById('cartel-otro').onclick = function () { d.remove(); $sync.click(); };
   }
+  // verificador: en la web solo ve Recepción
+  function soloRecepcion() { return !!(fb && fb.sesion() && yo && ROLES[yo.rol] && ROLES[yo.rol].rec); }
   function aplicarPermisos() {
+    var sr = soloRecepcion();
+    document.querySelectorAll('nav.tabs a').forEach(function (a) { if (a.dataset.v !== 'usuarios') a.hidden = sr && a.dataset.v !== 'recepcion'; });
+    document.getElementById('kpis').hidden = sr;
+    if (sr && vista !== 'recepcion') irVista('recepcion');
     document.querySelectorAll('.modos [data-m=edit], .modos [data-m=alin]').forEach(function (b) { b.hidden = !puede('layout'); });
     if (!puede('layout') && modo !== 'pos') { modo = 'pos'; marcar('.modos [data-m]', 'm', 'pos'); dibujar(); }
     document.querySelector('nav.tabs [data-v=usuarios]').hidden = !(fb && fb.sesion() && puede('usuarios'));
@@ -2084,6 +2090,7 @@
   var vista = 'mapa';
   function irVista(v) {
     if (['info', 'kpi', 'mapa', 'ocupacion', 'abc', 'recepcion', 'frescura', 'skus', 'usuarios'].indexOf(v) < 0 || (v === 'usuarios' && !(fb && fb.sesion() && puede('usuarios')))) v = 'mapa';
+    if (soloRecepcion()) v = 'recepcion';
     vista = v;
     document.querySelectorAll('nav.tabs a').forEach(function (a) { a.classList.toggle('act', a.dataset.v === v); });
     document.getElementById('v-mapa').hidden = v !== 'mapa';
