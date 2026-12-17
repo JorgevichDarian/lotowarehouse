@@ -498,8 +498,22 @@
     }).catch(function () {});
   }
   function vigilarPedidos() { clearInterval(tPedidos); traerPedidos(false); tPedidos = setInterval(function () { if (!document.hidden) traerPedidos(true); }, 12000); }
+  // ingresos de planta con pallets sin ubicar: se revisan cada 30 s (y al abrir Inicio o Tareas) para que al
+  // autoelevadorista le aparezcan solos, sin tener que salir y volver a entrar a la pantalla.
+  var ingPend = 0, firmaIng = '';
+  function revisarIngresos() {
+    if (!fb || !fb.sesion() || !listo) return;
+    estibasPendientes(function (lista) {
+      lista = lista.filter(function (r) { return tareasDe(r).length; });
+      var firma = lista.map(function (r) { return r.id + ':' + tareasDe(r).length; }).join(',');
+      ingPend = lista.length; pintarBadge();
+      if (firma !== firmaIng) { var antes = firmaIng; firmaIng = firma; if (antes && pantalla === 'tareas' && $hoja.hidden) render(); }
+    });
+  }
+  setInterval(function () { if (!document.hidden && (pantalla === 'inicio' || pantalla === 'tareas')) revisarIngresos(); }, 30000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && (pantalla === 'inicio' || pantalla === 'tareas')) revisarIngresos(); });
   function pintarBadge() {
-    var b = document.getElementById('bdg-ped'), n = pendientesPara().length; if (b) { b.textContent = n; b.hidden = !n; }
+    var b = document.getElementById('bdg-ped'), n = pendientesPara().length + ingPend; if (b) { b.textContent = n; b.hidden = !n; }
     var c = document.getElementById('bdg-conf'), m = aConfirmar().length; if (c) { c.textContent = m; c.hidden = !m; }
   }
   // pedidos del pickero que ya llevó el autoelevador (o están en camino) y falta confirmar con el escaneo
@@ -887,7 +901,7 @@
       }).join('') + '</ul>' : '<p class="sub">Todavía no hay movimientos hoy.</p>') + '</div>' +
       (!puesto() || puesto() === 'verificador' ? '<div class="tarj"><h3>Otras herramientas</h3><div class="fila"><button class="btn sec peq" data-ir="vencimientos">Vencimientos (FEFO)</button><button class="btn sec peq" data-ir="inventario">Inventario rotativo</button>' + (puesto() ? '' : '<button class="btn sec peq" data-ir="mover">Mover a mano</button>') + '</div></div>' : '') +
       '<button class="btn sec" id="salir">Salir (' + esc(usuario()) + ')</button></div>';
-    pintarBadge();
+    pintarBadge(); revisarIngresos();
     var bsc = document.getElementById('b-scan'); if (bsc) bsc.onclick = escanearAlgo;
     document.getElementById('salir').onclick = function () { escuchas.forEach(function (e) { e.cerrar(); }); fb.salir(); yo = null; render(); };
   }
