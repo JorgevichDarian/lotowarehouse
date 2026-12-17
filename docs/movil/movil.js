@@ -270,7 +270,9 @@
   function filaPos(k, extra, acc) {
     var it = itemsDe(k), cat = catDe(k);
     return '<div class="pos' + (acc ? ' btnable' : '') + '"' + (acc || '') + '><span class="cat ' + cat + '"></span><div><b>' + esc(nombre(k)) + '</b><div class="sub">' +
-      (it.length ? it.map(function (i) { return esc(i.s) + ' ×' + i.p + ' ' + vtoHtml(i.v); }).join(' · ') : 'Vacía' + (asig[k] ? ' · frente de ' + esc(asig[k]) : '')) +
+      (it.length ? (function () { var b = bloqueDe(k), ap = (pos[k] && pos[k].ap) || b.apil, rn = U.rangoNiveles(it, ap, b.prof || 1), av = U.fefoPila(it, ap, b.prof || 1);
+        return it.map(function (i, n) { return (it.length > 1 && rn[n] ? '<i>' + esc(rn[n].replace('Niveles ', 'N').replace('Nivel ', 'N')) + '</i> ' : '') + esc(i.s) + ' ×' + i.p + ' ' + vtoHtml(i.v); }).join(' · ') +
+          (av.length ? '<br><span style="color:#E8A33D">⚠ FEFO: vto más corto tapado (' + esc(av.map(function (a) { return a.s + ' ' + a.v.slice(8) + '/' + a.v.slice(5, 7); }).join(', ')) + ')</span>' : ''); })() : 'Vacía' + (asig[k] ? ' · frente de ' + esc(asig[k]) : '')) +
       (extra || '') + '</div></div><div class="n">' + palDe(k) + '/' + capDe(k) + '<small>pallets</small></div></div>';
   }
   function abrirHoja(html) { $hoja.innerHTML = html; $hoja.hidden = false; $velo.hidden = false; $hoja.scrollTop = 0; }
@@ -510,6 +512,15 @@
   }
   function guardarPedido(p) { p._m = Date.now(); pedidos[p.id] = p; if (fb && fb.sesion()) fb.encolar('put', 'deposito/pedidos/' + HOY + '/' + p.id, p); else p.local = 1; }
   function cambiarPedido(p, cambios) { Object.assign(p, cambios); p._m = Date.now(); pedidos[p.id] = p; if (fb && fb.sesion()) fb.encolar('patch', 'deposito/pedidos/' + HOY + '/' + p.id, cambios); }
+  // en qué nivel de la pila está el pallet a sacar (el más alto de ese SKU y vencimiento) y cuántos tiene encima
+  function nivelTxt(k, s, v) {
+    var b = bloqueDe(k); if (!b) return '';
+    var nv = U.niveles(itemsDe(k), (pos[k] && pos[k].ap) || b.apil, b.prof || 1), i = -1;
+    nv.forEach(function (x, j) { if (x.s === s && (x.v || '') === (v || '')) i = j; });
+    if (i < 0) return '';
+    var x = nv[i], encima = nv.filter(function (y, j) { return j > i && y.pila === x.pila; }).length;
+    return ' (<b>' + esc(x.txt.toLowerCase()) + '</b>' + (encima ? ', <b style="color:var(--rojo)">tiene ' + encima + ' encima: bajalos primero</b>' : '') + ')';
+  }
   function origenesDe(s) { return stockSku(s).filter(function (o) { return !esCancha(o.k); }); }
   function haceMin(t) { var m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'recién' : m < 60 ? 'hace ' + m + ' min' : 'hace ' + Math.floor(m / 60) + ' h ' + (m % 60) + ' min'; }
   // pickero: escanea el frente vacío y dice qué SKU necesita
@@ -602,7 +613,7 @@
     var tarjPed = function (p) {
       var k = deFb(p.k), mio = p.uk === usuario();
       var o = p.est === 'pend' ? origenPedido(p) : p.de ? { k: deFb(p.de), i: { v: p.v } } : null;
-      var paso = o ? 'Sacá de <b>' + esc(nombre(o.k)) + '</b> el pallet ' + (o.i.v ? 'que vence ' + vtoHtml(o.i.v) : '') + ' y llevalo a <b>' + esc(nombre(k)) + '</b>' : '<b style="color:var(--rojo)">Sin stock de este SKU fuera de las canchas.</b>';
+      var paso = o ? 'Sacá de <b>' + esc(nombre(o.k)) + '</b> el pallet ' + (o.i.v ? 'que vence ' + vtoHtml(o.i.v) : '') + nivelTxt(o.k, p.s, o.i.v) + ' y llevalo a <b>' + esc(nombre(k)) + '</b>' : '<b style="color:var(--rojo)">Sin stock de este SKU fuera de las canchas.</b>';
       var est = p.est === 'llego' ? '<b>Lo dejaste: falta que el pickero confirme</b>' : p.est === 'curso' ? '<b>' + (mio ? 'Lo estás llevando' : 'Lo lleva ' + esc(p.uk)) + '</b>' : 'Pendiente · pidió ' + esc(p.nom || p.u) + ' ' + haceMin(p.t);
       return '<div class="pend"><div><b>' + esc(p.s) + '</b> · ' + esc(desc(p.s)) + (p.n > 1 ? ' · <b>' + p.n + ' pallets</b>' : '') + '<br><span class="sub chico">' + est + '</span><div class="paso-t">' + paso + '</div></div>' +
         '<div class="fila" style="margin-top:6px">' +
@@ -1178,9 +1189,10 @@
       var cs = document.getElementById('c-saltar'); if (cs) cs.onclick = function () { c.i++; render(); };
       return;
     }
-    $app.innerHTML = barra('Corregir conteo', true, 'inventario') + '<div class="cuerpo"><div class="tarj"><h2>' + esc(nombre(k)) + '</h2><p class="sub">Cargá lo que contaste. Capacidad: ' + capDe(k) + ' pallets.</p><div class="items-ed">' +
+    $app.innerHTML = barra('Corregir conteo', true, 'inventario') + '<div class="cuerpo"><div class="tarj"><h2>' + esc(nombre(k)) + '</h2><p class="sub">Cargá lo que contaste, <b>de abajo (piso, nivel 1) hacia arriba</b>. Capacidad: ' + capDe(k) + ' pallets.</p><div class="items-ed">' +
       c.edit.map(function (i, n) {
-        return '<div class="item-ed">' + (i.s ? '<div class="sku-elegido"><div><b>' + esc(i.s) + '</b><span>' + esc(desc(i.s)) + '</span></div><button class="btn sec peq" data-borrasku="' + n + '">Cambiar</button></div>'
+        var rn = U.rangoNiveles(c.edit, (pos[k] && pos[k].ap) || bloqueDe(k).apil, bloqueDe(k).prof || 1)[n];
+        return '<div class="item-ed">' + (rn ? '<p class="sub" style="margin:0 0 4px"><b>' + esc(rn) + '</b></p>' : '') + (i.s ? '<div class="sku-elegido"><div><b>' + esc(i.s) + '</b><span>' + esc(desc(i.s)) + '</span></div><button class="btn sec peq" data-borrasku="' + n + '">Cambiar</button></div>'
           : '<div class="sku-caja"><input class="inp" id="e-sku' + n + '" data-sku="e-sku' + n + '" placeholder="SKU contado" autocomplete="off"><ul class="sugs" id="e-sku' + n + '-s" hidden></ul></div>') +
           '<div class="dos" style="margin-top:8px"><label class="campo">Pallets<input type="number" inputmode="numeric" min="0" value="' + (+i.p || 0) + '" data-p="' + n + '"></label><label class="campo">Vencimiento<input type="date" value="' + esc(i.v || '') + '" data-v="' + n + '"></label></div>' +
           '<button class="btn malo peq" data-quita="' + n + '">Quitar</button></div>';

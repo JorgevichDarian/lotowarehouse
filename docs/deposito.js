@@ -787,11 +787,15 @@
         ['A', 'B', 'C', ''].map(function (k) { return '<button type="button" data-cat="' + k + '" aria-pressed="' + (abcDe(sel) === k) + '"' + (k ? ' style="--c:' + ABC[k] + '"' : '') + '>' + (k || 'Sin') + '</button>'; }).join('') +
         '</div><div class="fila-btn"><button type="button" class="btn sec chico" data-catcopia="fila">Categoría a toda la fila</button><button type="button" class="btn sec chico" data-catcopia="col">Categoría a toda la columna</button></div></div>' +
         '<div class="cap"><div class="medidor"><i class="' + (pal > cap ? 'exc' : pal < cap ? 'parc' : '') + '" style="width:' + Math.min(100, pct(pal, cap)) + '%"></i></div><b>' + pal + ' / ' + cap + ' pallets</b></div>' +
-        '<div class="items" id="p-items">' + it.map(function (i, n) {
+        '<p class="nota" style="margin:6px 0 2px">Pila de <b>abajo (piso, nivel 1) hacia arriba</b>. Con ▲▼ cambiás el orden.</p>' +
+        (function () { var av = U.fefoPila(p.it, apilDe(b, sel), b.prof || 1); return av.map(function (a) { return '<p class="nota" style="color:#FFB35C;margin:2px 0">⚠ FEFO: ' + esc(a.txt) + '</p>'; }).join(''); })() +
+        '<div class="items" id="p-items">' + it.map(function (i, n, arr) {
+          var rn = U.rangoNiveles(arr, apilDe(b, sel), b.prof || 1)[n];
           return '<div class="item" data-n="' + n + '"><input class="inp" list="dl-skus" placeholder="SKU" value="' + esc(i.s) + '" data-f="s" aria-label="SKU">' +
             '<input class="inp" type="number" min="0" step="1" value="' + (+i.p || 0) + '" data-f="p" aria-label="Pallets">' +
             '<button type="button" class="x" data-quitar="' + n + '" aria-label="Quitar">×</button>' +
-            '<small>' + esc(descSku(i.s)) + (i.s && abcProd ? ' · <b>clase ' + claseProd(i.s, b) + '</b>' + (abcDe(sel) && claseProd(i.s, b) !== abcDe(sel) ? ' (posición ' + abcDe(sel) + ')' : '') : '') + (i.v ? ' · vence ' + esc(fdia(i.v)) + '/' + esc(String(i.v).slice(2, 4)) : '') + (i.l ? ' · lote ' + esc(i.l) : '') + '</small></div>';
+            (arr.length > 1 ? '<span class="orden-pila"><button type="button" class="x" data-subir="' + n + '" aria-label="Subir en la pila"' + (n === arr.length - 1 ? ' disabled' : '') + '>▲</button><button type="button" class="x" data-bajar="' + n + '" aria-label="Bajar en la pila"' + (n === 0 ? ' disabled' : '') + '>▼</button></span>' : '') +
+            '<small>' + (rn ? '<b>' + esc(rn) + '</b> · ' : '') + esc(descSku(i.s)) + (i.s && abcProd ? ' · <b>clase ' + claseProd(i.s, b) + '</b>' + (abcDe(sel) && claseProd(i.s, b) !== abcDe(sel) ? ' (posición ' + abcDe(sel) + ')' : '') : '') + (i.v ? ' · vence ' + esc(fdia(i.v)) + '/' + esc(String(i.v).slice(2, 4)) : '') + (i.l ? ' · lote ' + esc(i.l) : '') + '</small></div>';
         }).join('') + '</div>' +
         '<div class="fila-btn"><button type="button" class="btn sec chico" id="p-mas">+ Otro SKU (posición mixta)</button>' +
         '<button type="button" class="btn sec chico" id="p-lleno">Completar a ' + cap + '</button></div>' +
@@ -841,6 +845,9 @@
         cambio();
       };
     });
+    var moverPila = function (n, d) { var p = asegurar(sel), m = n + d; if (m < 0 || m >= p.it.length) return; var t = p.it[n]; p.it[n] = p.it[m]; p.it[m] = t; cambio(); };
+    $panel.querySelectorAll('[data-subir]').forEach(function (x) { x.onclick = function () { moverPila(+x.dataset.subir, 1); }; });
+    $panel.querySelectorAll('[data-bajar]').forEach(function (x) { x.onclick = function () { moverPila(+x.dataset.bajar, -1); }; });
     $panel.querySelectorAll('[data-quitar]').forEach(function (x) { x.onclick = function () { var p = asegurar(sel); p.it.splice(+x.dataset.quitar, 1); cambio(); }; });
     document.getElementById('p-mas').onclick = function () { var p = asegurar(sel); if (!p.it.length) p.it.push({ s: '', p: 0 }); p.it.push({ s: '', p: 0 }); panelPos(); };
     document.getElementById('p-lleno').onclick = function () {

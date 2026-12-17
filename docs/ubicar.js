@@ -128,5 +128,35 @@
     if (!giro) delete b.giro;
     return mapa;
   }
-  window.LTW_UBICAR = { ubicar: ubicar, usoDe: usoDe, permitido: permitido, textoMov: textoMov, corto: corto, fisica: fisica, ancho: ancho, alto: alto, centro: centro, rect: rect, calle: calle, girar: girar };
+  // NIVELES DE LA PILA: la lista de ítems de una posición va de abajo hacia arriba (el primero está en el piso).
+  // Nivel 1 = piso, 2 = el de encima, 3… Si la posición tiene más de un pallet de fondo, se llena pila por pila.
+  function niveles(it, apil, prof) {
+    apil = Math.max(1, +apil || 1); prof = Math.max(1, +prof || 1);
+    var r = [], n = 0;
+    (it || []).forEach(function (i, idx) { for (var j = 0; j < (+i.p || 0); j++) { r.push({ nivel: n % apil + 1, pila: Math.floor(n / apil) + 1, s: i.s, v: i.v || '', l: i.l || '', idx: idx }); n++; } });
+    r.forEach(function (x) { x.txt = (prof > 1 ? 'Pila ' + x.pila + ' · ' : '') + 'Nivel ' + x.nivel; });
+    return r;
+  }
+  // rango de niveles de cada ítem, para mostrar "Niveles 1-2"
+  function rangoNiveles(it, apil, prof) {
+    var nv = niveles(it, apil, prof), r = {};
+    nv.forEach(function (x) { var a = r[x.idx]; if (!a) r[x.idx] = { de: x, a: x }; else a.a = x; });
+    return (it || []).map(function (i, idx) { var a = r[idx]; if (!a) return ''; var d = a.de, h = a.a;
+      if (d.pila !== h.pila) return 'Pila ' + d.pila + ' N' + d.nivel + ' → pila ' + h.pila + ' N' + h.nivel;
+      return (prof > 1 ? 'Pila ' + d.pila + ' · ' : '') + (d.nivel === h.nivel ? 'Nivel ' + d.nivel : 'Niveles ' + d.nivel + '-' + h.nivel); });
+  }
+  // FEFO en la pila: el autoelevador saca siempre el de arriba. Avisa si un vencimiento más corto quedó tapado
+  // por pallets del mismo SKU con vencimiento más largo.
+  function fefoPila(it, apil, prof) {
+    var nv = niveles(it, apil, prof), av = [];
+    nv.forEach(function (x, i) {
+      if (!x.v) return;
+      var arriba = nv.filter(function (y, j) { return j > i && y.pila === x.pila && y.s === x.s && y.v && y.v > x.v; });
+      if (arriba.length && !av.some(function (a) { return a.s === x.s && a.v === x.v && a.pila === x.pila; }))
+        av.push({ s: x.s, v: x.v, pila: x.pila, nivel: x.nivel, encima: arriba.length,
+          txt: x.s + ' vto ' + fCorta(x.v) + ' está en el ' + x.txt.toLowerCase() + ' y tiene encima ' + arriba.length + ' pallet' + (arriba.length > 1 ? 's' : '') + ' con vto más largo: para cumplir FEFO hay que moverlos primero.' });
+    });
+    return av;
+  }
+  window.LTW_UBICAR = { niveles: niveles, rangoNiveles: rangoNiveles, fefoPila: fefoPila, ubicar: ubicar, usoDe: usoDe, permitido: permitido, textoMov: textoMov, corto: corto, fisica: fisica, ancho: ancho, alto: alto, centro: centro, rect: rect, calle: calle, girar: girar };
 })();
