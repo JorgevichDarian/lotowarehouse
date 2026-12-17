@@ -126,25 +126,36 @@
     // extra: consulta opcional, por ejemplo '&orderBy="dia"&equalTo="2026-11-19"'.
     fb.escuchar = function (ruta, cb, alError, extra) {
       var arbol = null, es = null, cerrado = false, espera = 1000, timer = null;
-      function poner(obj, camino, valor, mezclar) {
+      // Escribe `valor` en `camino` dentro del árbol (null borra y limpia los padres que quedan vacíos).
+      function fijar(camino, valor) {
         var partes = camino.split('/').filter(Boolean);
-        if (!partes.length) {
-          if (mezclar && valor && typeof valor === 'object') { arbol = arbol && typeof arbol === 'object' ? arbol : {}; Object.keys(valor).forEach(function (k) { if (valor[k] === null) delete arbol[k]; else arbol[k] = valor[k]; }); }
-          else arbol = valor;
+        if (!partes.length) { arbol = valor; return; }
+        if (valor === null) {
+          var pila = [], o = arbol;
+          for (var j = 0; j < partes.length - 1; j++) { if (!o || typeof o !== 'object') return; pila.push(o); o = o[partes[j]]; }
+          if (!o || typeof o !== 'object') return;
+          delete o[partes[partes.length - 1]];
+          for (var q = pila.length - 1; q >= 0 && !Object.keys(o).length; q--) { delete pila[q][partes[q]]; o = pila[q]; }
+          if (arbol && typeof arbol === 'object' && !Object.keys(arbol).length) arbol = null;
           return;
         }
         if (!arbol || typeof arbol !== 'object') arbol = {};
-        var o = arbol;
+        var x = arbol;
         for (var i = 0; i < partes.length - 1; i++) {
-          if (!o[partes[i]] || typeof o[partes[i]] !== 'object') o[partes[i]] = {};
-          o = o[partes[i]];
+          if (!x[partes[i]] || typeof x[partes[i]] !== 'object') x[partes[i]] = {};
+          x = x[partes[i]];
         }
-        var k = partes[partes.length - 1];
+        x[partes[partes.length - 1]] = valor;
+      }
+      // put: reemplaza lo que hay en `camino`. patch: cada clave es una ruta relativa a `camino`, y puede tener
+      // varios tramos ("pos/A~0-1") cuando la escritura fue un update multi-ruta hecho más arriba (el celular
+      // escribe en `deposito` con claves "dias/<día>/pos/<posición>"). Si se tomara la clave entera como un solo
+      // nombre, el cambio quedaría en una clave suelta y la pantalla no se enteraría hasta recargar.
+      function poner(obj, camino, valor, mezclar) {
         if (mezclar && valor && typeof valor === 'object') {
-          if (!o[k] || typeof o[k] !== 'object') o[k] = {};
-          Object.keys(valor).forEach(function (kk) { if (valor[kk] === null) delete o[k][kk]; else o[k][kk] = valor[kk]; });
-        } else if (valor === null) delete o[k];
-        else o[k] = valor;
+          var base = camino.replace(/\/+$/, '');
+          Object.keys(valor).forEach(function (kk) { fijar(base + '/' + kk, valor[kk]); });
+        } else fijar(camino, valor);
       }
       function abrir() {
         if (cerrado) return;

@@ -1,13 +1,16 @@
 // LoToWarehouse · dónde guardar un ingreso (lo usan la web y el celular)
-// Reglas (05/12/2026):
+// Reglas (17/12/2026):
 //  1. Litro (cerveza de litro en vidrio) va solo a los bloques de litro del alero. El pulmón de lata solo recibe latas.
-//  2. Todos los pallets de un mismo SKU juntos: si ya hay en el depósito, el ingreso va al mismo bloque, a las
-//     posiciones de ese SKU con lugar y a las vacías más cercanas (misma columna primero, después las de al lado).
-//  3. FEFO: la fila 1 es la que da a la calle del autoelevador. En ese bloque los pallets quedan ordenados por
-//     vencimiento: el más viejo adelante (fila 1) y el más nuevo atrás. Si el ingreso trae mejor fecha que lo que
-//     ocupa el fondo, se sugiere mover los pallets anteriores hacia adelante.
-//  4. Si el SKU no está en el depósito, se usan las posiciones de respaldo (plan sugerido / categoría ABC) y se
-//     agrupan alrededor de la primera.
+//  2. Todos los pallets de un mismo SKU juntos: si ya hay en el depósito, el ingreso va al mismo bloque.
+//  3. De la pared hacia adelante: la fila 1 es la que da a la calle del autoelevador y cada columna es un carril.
+//     Un carril se llena desde el fondo: el autoelevador solo llega a las posiciones vacías que están delante del
+//     primer pallet del carril (y arriba de ese pallet si la pila tiene lugar). Nunca se sugiere una posición que
+//     quede tapada, y los pasos salen ordenados del fondo hacia la calle.
+//  4. FEFO sin mover pallets: lo que queda adelante se saca primero, así que un ingreso solo se pone delante de
+//     pallets del mismo SKU que vencen igual o después. Si trae fecha más nueva que lo que ya hay en el carril, va a
+//     un carril vacío (calle por vencimiento). No se mezclan SKUs en un carril.
+//  5. Si el SKU no está en el depósito (o no entra en su bloque), se usan las posiciones de respaldo (plan
+//     sugerido / categoría ABC) y se agrupan alrededor de la primera, llenando cada carril desde el fondo.
 (function () {
   function usoDe(f) { f = String(f || '').toUpperCase(); return /LATA/.test(f) ? 'lata' : /\b(1000|970|975) ?CC VIDRIO\b/.test(f) && !/APERITIVO|NO APLICABLE/.test(f) ? 'litro' : ''; }
   function permitido(b, uso) {
@@ -23,86 +26,62 @@
     var its = function (k) { return (o.items(k) || []).filter(function (i) { return +i.p > 0; }); };
     var ocupado = function (k) { return suma(its(k)); };
     var agregar = function (k, q) { if (q <= 0) return; usado[k] = (usado[k] || 0) + q; var d = dest.filter(function (x) { return x.k === k; })[0]; if (d) d.n += q; else dest.push({ k: k, n: q }); };
+    var tengo = function (k) { return its(k).concat(usado[k] ? [{ s: s, p: usado[k], v: v }] : []); };
+    var libre = function (k) { return Math.max(0, o.cap(k) - ocupado(k) - (usado[k] || 0)); };
+    var carril = function (b, c) { return o.celdas(b).filter(function (x) { return x.c === c; }).sort(function (p, q) { return q.f - p.f; }); };
+    // posiciones donde el autoelevador puede dejar un pallet de este SKU en el carril, del fondo a la calle.
+    // [] si el carril tiene otro SKU o si el ingreso vence después que lo que ya está en el carril (rompe FEFO).
+    var huecos = function (b, c) {
+      var lista = [], minV = '';
+      var cel = carril(b, c);
+      for (var i = 0; i < cel.length; i++) {
+        var t = tengo(cel[i].k);
+        if (t.some(function (x) { return String(x.s) !== s; })) return [];
+        if (t.length) {
+          lista = []; // lo que está detrás de un pallet ya no se alcanza
+          t.forEach(function (x) { if (x.v && (!minV || x.v < minV)) minV = x.v; });
+        }
+        if (libre(cel[i].k) > 0) lista.push(cel[i].k);
+      }
+      return v && minV && v > minV ? [] : lista;
+    };
+    var resto = n;
+    var llenar = function (b, c) { huecos(b, c).forEach(function (k) { if (resto <= 0) return; var a = Math.min(libre(k), resto); agregar(k, a); resto -= a; }); };
+    var columnas = function (b) { var cs = []; o.celdas(b).forEach(function (x) { if (cs.indexOf(x.c) < 0) cs.push(x.c); }); return cs; };
+    var vacio = function (b, c) { return carril(b, c).every(function (x) { return !tengo(x.k).length; }); };
     // 1) dónde está hoy el SKU (solo bloques permitidos de almacenamiento)
     var grupos = {};
     Object.keys(o.bloques).forEach(function (id) {
       var b = o.bloques[id]; if (!permitido(b, o.uso)) return;
       o.celdas(b).forEach(function (x) {
-        var t = its(x.k), mios = t.filter(function (i) { return String(i.s) === s; }); if (!mios.length) return;
-        var g = grupos[id] || (grupos[id] = { b: b, cel: [], pal: 0 });
-        g.cel.push({ k: x.k, f: x.f, c: x.c, mios: mios, otros: t.some(function (i) { return String(i.s) !== s; }) });
+        var mios = its(x.k).filter(function (i) { return String(i.s) === s; }); if (!mios.length) return;
+        var g = grupos[id] || (grupos[id] = { b: b, lanes: [], pal: 0 });
+        if (g.lanes.indexOf(x.c) < 0) g.lanes.push(x.c);
         g.pal += suma(mios);
       });
     });
     var casa = Object.keys(grupos).map(function (id) { return grupos[id]; }).sort(function (a, b) { return b.pal - a.pal; })[0];
-    var resto = n;
     if (casa && n) {
-      var b = casa.b, puras = casa.cel.filter(function (c) { return !c.otros; }), lanes = {};
-      puras.forEach(function (c) { lanes[c.c] = 1; });
-      var lk = Object.keys(lanes).map(Number), dLane = function (c) { return lk.length ? Math.min.apply(null, lk.map(function (l) { return Math.abs(l - c); })) : 0; };
-      // pallets sin vencimiento quedan donde están; los demás se pueden reordenar por FEFO
-      var fijos = {}, mov0 = [];
-      puras.forEach(function (c) { c.mios.forEach(function (i) { if (!i.v || !v) fijos[c.k] = (fijos[c.k] || 0) + (+i.p); else for (var q = 0; q < +i.p; q++) mov0.push({ v: i.v, de: c.k }); }); });
-      var slots = puras.map(function (c) { return { k: c.k, f: c.f, c: c.c, cap: Math.max(0, o.cap(c.k) - (fijos[c.k] || 0)) }; });
-      var capT = slots.reduce(function (t, x) { return t + x.cap; }, 0), hace = mov0.length + n;
-      var vacias = o.celdas(b).filter(function (x) { return !ocupado(x.k); }).sort(function (p, q) { return dLane(p.c) - dLane(q.c) || p.f - q.f || p.c - q.c; });
-      for (var i = 0; i < vacias.length && capT < hace; i++) { var x = vacias[i], cp = o.cap(x.k); if (cp > 0) { slots.push({ k: x.k, f: x.f, c: x.c, cap: cp }); capT += cp; } }
-      var entran = Math.min(n, Math.max(0, capT - mov0.length));
-      if (entran > 0) {
-        slots.sort(function (p, q) { return p.f - q.f || dLane(p.c) - dLane(q.c) || p.c - q.c; });
-        var pal = mov0.map(function (m) { return { v: m.v, de: m.de }; });
-        for (var j = 0; j < entran; j++) pal.push({ v: v, nuevo: 1 });
-        pal.sort(function (p, q) { return p.v < q.v ? -1 : p.v > q.v ? 1 : (p.nuevo || 0) - (q.nuevo || 0); });
-        // asignación: slots de adelante para los vencimientos más viejos
-        var asg = {}, si = 0, lleno = 0;
-        pal.forEach(function (p) {
-          while (si < slots.length && lleno >= slots[si].cap) { si++; lleno = 0; }
-          if (si >= slots.length) return;
-          var k = slots[si].k; (asg[k] = asg[k] || {}); asg[k][p.v] = (asg[k][p.v] || 0) + 1; lleno++;
-        });
-        // lo que ya está en su lugar se queda; el resto se completa con lo nuevo o moviendo pallets anteriores
-        var orig = {}; mov0.forEach(function (m) { (orig[m.de] = orig[m.de] || {}); orig[m.de][m.v] = (orig[m.de][m.v] || 0) + 1; });
-        var sobra = {}, falta = {};
-        Object.keys(asg).concat(Object.keys(orig)).forEach(function (k) {
-          var vs = {}; Object.keys(asg[k] || {}).concat(Object.keys(orig[k] || {})).forEach(function (x) { vs[x] = 1; });
-          Object.keys(vs).forEach(function (vv) {
-            var a = (asg[k] || {})[vv] || 0, or = (orig[k] || {})[vv] || 0, keep = Math.min(a, or);
-            if (or > keep) (sobra[vv] = sobra[vv] || []).push({ k: k, q: or - keep });
-            if (a > keep) (falta[vv] = falta[vv] || []).push({ k: k, q: a - keep });
-          });
-        });
-        var nuevos = entran;
-        // primero los lugares que tienen que ser del ingreso (vencimiento del ingreso)
-        Object.keys(falta).forEach(function (vv) {
-          falta[vv].forEach(function (fl) {
-            var q = fl.q;
-            if (vv === v && nuevos > 0) { var a = Math.min(q, nuevos); agregar(fl.k, a); nuevos -= a; q -= a; }
-            while (q > 0 && sobra[vv] && sobra[vv].length) {
-              var sb = sobra[vv][0], m = Math.min(q, sb.q);
-              if (sb.k !== fl.k) mov.push({ n: m, v: vv, de: sb.k, a: fl.k });
-              sb.q -= m; q -= m; if (!sb.q) sobra[vv].shift();
-            }
-          });
-        });
-        // si al reacomodar quedó lugar libre para lo nuevo (por redondeos), se completa
-        if (nuevos > 0) slots.forEach(function (sl) { if (nuevos <= 0) return; var lib = sl.cap - Object.keys(asg[sl.k] || {}).reduce(function (t, x) { return t + asg[sl.k][x]; }, 0); if (lib > 0) { var a = Math.min(lib, nuevos); agregar(sl.k, a); nuevos -= a; } });
-        resto = n - entran + nuevos;
-      }
+      var lk = casa.lanes, dLane = function (c) { return Math.min.apply(null, lk.map(function (l) { return Math.abs(l - c); })); };
+      // a) delante de lo que ya tiene, en sus carriles (si no rompe FEFO)
+      lk.slice().sort(function (p, q) { return p - q; }).forEach(function (c) { llenar(casa.b, c); });
+      // b) carriles vacíos del mismo bloque, los más cercanos primero
+      columnas(casa.b).filter(function (c) { return lk.indexOf(c) < 0 && vacio(casa.b, c); })
+        .sort(function (p, q) { return dLane(p) - dLane(q) || p - q; }).forEach(function (c) { llenar(casa.b, c); });
     }
     // 2) sin lugar junto a lo que ya hay (o SKU nuevo): respaldo, agrupado alrededor de la primera posición
-    var lib = function (k) { var b = o.bloques[k.split('|')[0]]; return b ? Math.max(0, o.cap(k) - ocupado(k) - (usado[k] || 0)) : 0; };
     var resp = (o.respaldo || []).filter(function (k, i, l) { return l.indexOf(k) === i && permitido(o.bloques[k.split('|')[0]], o.uso); });
     while (resto > 0) {
-      var semilla = resp.filter(function (k) { return lib(k) > 0; })[0];
+      var semilla = resp.filter(function (k) { var b = o.bloques[k.split('|')[0]]; return b && libre(k) > 0 && huecos(b, +k.split('|')[1].split('-')[1]).length; })[0];
       if (!semilla) break;
-      var bid = semilla.split('|')[0], b2 = o.bloques[bid], fc = semilla.split('|')[1].split('-'), c0 = +fc[1];
-      var cerca = [semilla].concat(o.celdas(b2).filter(function (x) { return x.k !== semilla && !ocupado(x.k) && !usado[x.k]; })
-        .sort(function (p, q) { return Math.abs(p.c - c0) - Math.abs(q.c - c0) || p.f - q.f; }).map(function (x) { return x.k; }));
-      var antes = resto;
-      cerca.forEach(function (k) { if (resto <= 0) return; var a = Math.min(lib(k), resto); if (a > 0) { agregar(k, a); resto -= a; } });
+      var b2 = o.bloques[semilla.split('|')[0]], c0 = +semilla.split('|')[1].split('-')[1], antes = resto;
+      columnas(b2).sort(function (p, q) { return Math.abs(p - c0) - Math.abs(q - c0) || p - q; }).forEach(function (c) { if (resto > 0) llenar(b2, c); });
       if (resto === antes) break;
     }
-    return { dest: dest, mov: mov, casa: casa ? casa.b.id : '', falta: resto };
+    // pasos del fondo hacia la calle
+    var fila = function (k) { return +k.split('|')[1].split('-')[0]; };
+    dest.sort(function (p, q) { return fila(q.k) - fila(p.k); });
+    return { dest: dest, mov: mov, casa: casa ? casa.b.id : '', falta: Math.max(0, resto) };
   }
   function corto(bloques, k) { k = String(k).replace('~', '|'); var p = k.split('|'), b = bloques[p[0]], fc = (p[1] || '').split('-'); return (b ? b.nombre.replace(/^Zona /, '') : p[0]) + ' F' + (+fc[0] + 1) + ' P' + (+fc[1] + 1); }
   function fCorta(d) { if (!d) return 's/vto'; var p = d.split('-'); return +p[2] + '/' + (+p[1]) + '/' + p[0].slice(2); }
