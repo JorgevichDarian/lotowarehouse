@@ -1991,16 +1991,35 @@
     var s = fb.sesion();
     return Promise.all([fb.get('deposito/usuarios/' + s.uid).catch(function () { return null; }), fb.get('usuarios/' + s.uid).catch(function () { return null; })]).then(function (r) {
       var dep = r[0], lt = r[1];
-      if (dep && dep.activo !== false && ROLES[dep.rol]) { yo = { uid: s.uid, usuario: s.usuario, nombre: dep.nombre || s.usuario, rol: dep.rol }; }
+      if (dep && dep.activo !== false && ROLES[dep.rol]) {
+        yo = { uid: s.uid, usuario: s.usuario, nombre: dep.nombre || s.usuario, rol: dep.rol, puesto: dep.puesto || '' };
+        if (yo.rol === 'operario') { cartelSinWeb('operario'); fb.salir(); yo = null; estadoSync('', 'Solo en este navegador · Entrar'); aplicarPermisos(); return false; }
+      }
       else if (!dep && lt && lt.rol === 'modulador') {
         yo = { uid: s.uid, usuario: s.usuario, nombre: lt.nombre || s.usuario, rol: 'supervisor' };
         fb.put('deposito/usuarios/' + s.uid, { nombre: yo.nombre, usuario: s.usuario, rol: 'supervisor', activo: true, alta: fb.AHORA }).catch(function () {});
       } else {
-        aviso(dep && dep.activo === false ? 'Tu usuario está desactivado en el depósito.' : 'Tu usuario no tiene acceso al depósito. Pedile a un supervisor que te dé de alta.');
+        cartelSinWeb(dep && dep.activo === false ? 'desactivado' : 'sinrol');
         fb.salir(); yo = null; estadoSync('', 'Solo en este navegador · Entrar'); aplicarPermisos(); return false;
       }
       aplicarPermisos(); return true;
     }, function (e) { estadoSync('err', e.message); return false; });
+  }
+  // Cartel a pantalla completa para quien entra a la web sin poder usarla: operarios (usan el celular),
+  // usuarios sin rol en el depósito o desactivados. Se cierra la sesión y no se muestra nada del depósito.
+  function cartelSinWeb(tipo) {
+    var nom = yo && yo.nombre ? yo.nombre.split(' ')[0] : '', P = { autoelevador: 'Autoelevadorista', pickero: 'Pickero', verificador: 'Verificador' };
+    var t = tipo === 'operario'
+      ? ['Esta pantalla no es para tu puesto', (nom ? nom + ', tu' : 'Tu') + ' usuario es de <b>Operario' + (yo && P[yo.puesto] ? ' · ' + P[yo.puesto] : '') + '</b>. LoToWarehouse en la computadora es para supervisores, líderes y analistas.<br><br>Lo tuyo está en la <b>app del celular</b>: entrá desde el teléfono con el mismo usuario y contraseña.']
+      : tipo === 'desactivado' ? ['Tu usuario está desactivado', 'No tenés acceso al depósito. Si es un error, pedile a un supervisor que te reactive.']
+      : ['Tu usuario no tiene acceso al depósito', 'Todavía no te dieron de alta en LoToWarehouse. Pedile a un supervisor que te cree el usuario con tu rol.'];
+    var d = document.getElementById('cartel-sin-web') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'cartel-sin-web' }));
+    d.setAttribute('style', 'position:fixed;inset:0;z-index:99999;background:#0F1722;display:flex;align-items:center;justify-content:center;padding:20px');
+    d.innerHTML = '<div style="max-width:460px;background:#fff;color:#111;border-radius:14px;padding:26px 28px;font-family:inherit;box-shadow:0 10px 40px rgba(0,0,0,.4)">' +
+      '<div style="font-size:40px;line-height:1">' + (tipo === 'operario' ? '📱' : '🔒') + '</div><h2 style="margin:10px 0 8px">' + t[0] + '</h2><p style="margin:0 0 18px;line-height:1.5">' + t[1] + '</p>' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap">' + (tipo === 'operario' ? '<a class="btn prim" href="movil/" style="text-decoration:none">Abrir la app del celular</a>' : '') +
+      '<button type="button" class="btn sec" id="cartel-otro">Entrar con otro usuario</button></div></div>';
+    document.getElementById('cartel-otro').onclick = function () { d.remove(); $sync.click(); };
   }
   function aplicarPermisos() {
     document.querySelectorAll('.modos [data-m=edit], .modos [data-m=alin]').forEach(function (b) { b.hidden = !puede('layout'); });
