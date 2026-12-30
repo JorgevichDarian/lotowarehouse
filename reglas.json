@@ -48,6 +48,10 @@
       ".read": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')",
       "$cod": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor' && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')" }
     },
+    "ncCli": {
+      ".read": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')",
+      "$cod": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor' && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')" }
+    },
     "pushConfig": {
       ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'",
       ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'",
