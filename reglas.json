@@ -40,7 +40,8 @@
           "gestion": { "$k": { ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'" } }
         },
         "pendientes": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'" } },
-        "ordenManual": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'" } }
+        "ordenManual": { "$pat": { ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'" } },
+        "pushModEnv": { "$k": { ".write": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'" } }
       }
     },
 
@@ -51,6 +52,10 @@
     "ncCli": {
       ".read": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')",
       "$cod": { ".write": "auth != null && (root.child('usuarios').child(auth.uid).exists() && root.child('usuarios').child(auth.uid).child('rol').val() !== 'vendedor' && root.child('usuarios').child(auth.uid).child('rol').val() !== 'visor')" }
+    },
+    "pushMod": {
+      ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'",
+      "$uid": { ".write": "auth != null && auth.uid === $uid && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'" }
     },
     "pushConfig": {
       ".read": "auth != null && root.child('usuarios').child(auth.uid).child('rol').val() === 'modulador'",
